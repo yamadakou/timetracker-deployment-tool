@@ -664,3 +664,20 @@ Blazor Hybrid 版を採用し、WinUI 3 版のブランチ（`feature/desktop-ap
 - v1.0.0 の Release には Store 用の `.msixupload` が付いている（この変更の前に作ったため）。DL して入れられる最初の版は、この変更の後のリリース（例: v1.0.1）
 - 最初の CI（a18a348）で、アプリが Windows App Runtime 2・VCLibs（Desktop を含む）のフレームワークのパッケージに依存していることが `check-msix.ps1` の記録で分かった（ランナーには入っていたため、入れるのは成功した）。入っていない PC では `Add-AppxPackage` が失敗するため、.wapproj が出力する Dependencies の x64・arm64 を zip に同梱し、インストールのスクリプトが `-DependencyPath` で一緒に入れるようにした
 - 足した確認の最初の CI（4488bd5）で、リリースの経路（PFX と時刻印）の署名が、SignTool の「No file timestamp algorithm specified」で失敗した（時刻印のハッシュの方式〔/td〕が要る）。`AppxPackageSigningTimestampDigestAlgorithm=SHA256` を足した。リリースでだけ通る経路のため、CI で確かめていなければ、次のリリースで初めて失敗していた。あわせて、Windows App Runtime 2（ランナーには 2.7.2）が「使用中」で外せなかったため、外す前に前の手順で起動したアプリを止めるようにした
+- 足した確認の 2 回目の CI（5020e16）は成功した。オーナーの証明書の作成（Windows PowerShell 5.1）、リリースと同じ PFX と時刻印での署名、外した状態からの初めてのインストール（管理者として証明書を入れる・版 1.0.1.0）、入れたアプリの起動（パッケージのアプリ・画面の描画・WebView2）を確かめた。Windows App Runtime 2（ランナーの 2.7.2）は、アプリを止めても「使用中」で外せず、zip の依存するパッケージを実際に入れる流れは確かめられていない（入っている版が新しいため、入れ直さない）。管理者の確認（UAC）が出る流れと、VCLibs の無い PC は、ランナーでは確かめられない
+
+### 16.30 リリースの前の検証（検証のタグ vX.Y.Z-verify.N。オーナーの依頼、2026-12-18）
+オーナーの質問「Create Release のワークフローに事前検証として組み込むのはいかがでしょうか？」に、案 A（Release を作る前にデスクトップアプリを検証）・案 B（タグを付ける前に検証）を示した。オーナーの提案「版＋"-"＋検証用を示す文字列＋連番のタグで事前検証を行い、検証 OK の場合のみ版のタグを付けてリリース」で、検証用の文字列は `verify`（rc は「そのまま正式版にできる候補」の意味で、検証に落ちたものに合わないため。オーナーの指摘）、検証の成果物は Actions の成果物だけ（GitHub のプレリリースにはしない）、イメージは検証の名前で push する（いずれもオーナーの回答）。
+
+| 項目 | 内容 |
+|---|---|
+| Create Release（`tag-release.yml`） | 入力に `mode`（`verify` / `publish`）を足した。`verify`: 次の連番の検証のタグ `vX.Y.Z-verify.N` を付け（注記に実行の ID）、`release-build.yml` を呼ぶ。`publish`: 最新の検証のタグの実行が成功し、成果物（`release-cli`・`release-desktop`）が残っていれば、同じコミットに `vX.Y.Z` を付け（注記に検証のタグと実行の ID）、`release-publish.yml` を呼ぶ。今までの最新の版は、正式のタグ（`vX.Y.Z`）だけから読む |
+| `release-build.yml`（新規） | `cli`（テスト・CLI と MCP サーバーの EXE の zip）・`desktop`（本物の証明書と時刻印で署名・配布用の zip・`verify-desktop-install.ps1` でランナーに入れて起動）・`image`（`:X.Y.Z-verify.N` で push）。成果物は Actions の成果物（30 日）。版は検証のタグでなく X.Y.Z にし、ファイル名も正式版の名前にする（公開で作り直さずに載せ替えるため。デスクトップアプリのパッケージの版は X.Y.Z.0 で、検証と正式版で同じになり、作り直すと同じ版で中身の違うパッケージになって、検証の版を入れた PC で更新できない） |
+| `release-publish.yml`（新規） | 指定の実行の成果物を取り、そろっているかを確かめて Release を作る（`--verify-tag`・`--generate-notes`）。イメージは作り直さずに `docker buildx imagetools create` で `:X.Y.Z` と `:latest` を付け足す |
+| `release.yml` | タグ `vX.Y.Z` の手での push だけで動く（`-` の付くタグでは動かない）。`release-build.yml` と `release-publish.yml`（同じ実行の成果物）を続けて呼ぶ。`workflow_call` はやめた |
+| 確認のスクリプト | `.github/scripts/verify-desktop-install.ps1`（新規）: アプリを止めてアプリ・証明書・Windows App Runtime 2 を外し、zip のインストールのスクリプトで入れて、証明書・版・Windows App Runtime を確かめ、起動して連携の確認をする。CI と `release-build.yml` が同じものを使う |
+| 確かめたこと | タグの付け方のスクリプトを、仮のリポジトリと `gh` の代わりで動かした（検証の前の公開は止まる・連番が増える・検証の実行の失敗・成果物の期限切れで止まる・公開で同じコミットに正式のタグ・公開済み・古い版・形の違う版は止まる）。actionlint。ワークフローとしての動きは、次の実際のリリース（v1.0.1 の検証）で確かめる |
+
+- 検証のタグは消さずに残る（どの実行で確かめたかの記録。不要なら消してよい）。GHCR にも `:X.Y.Z-verify.N` のイメージが残る
+- 成果物の保存期間（30 日）を過ぎると公開できないため、検証からやり直す
+

@@ -1,6 +1,6 @@
 <#
   デスクトップアプリの配布のスクリプト（scripts/install-desktop.ps1・scripts/new-desktop-signing-certificate.ps1・
-  .github/scripts/build-desktop-msix.ps1）のテスト（Pester 5 以上）。
+  .github/scripts/build-desktop-msix.ps1・.github/scripts/verify-desktop-install.ps1）のテスト（Pester 5 以上）。
   インストールのスクリプトは、Windows だけのコマンド（Get-AppxPackage・Add-AppxPackage・Start-Process・証明書のストア）を差し替えて流れを確かめる。
 
   実行: Invoke-Pester ./tests/scripts
@@ -11,6 +11,7 @@ BeforeAll {
     $script:Install = Join-Path $repo "scripts/install-desktop.ps1"
     $script:NewCertificate = Join-Path $repo "scripts/new-desktop-signing-certificate.ps1"
     $script:Build = Join-Path $repo ".github/scripts/build-desktop-msix.ps1"
+    $script:Verify = Join-Path $repo ".github/scripts/verify-desktop-install.ps1"
 
     # Linux には無い Windows のコマンドを、差し替えられるように用意する
     foreach ($name in "Get-AppxPackage", "Add-AppxPackage") {
@@ -30,7 +31,7 @@ BeforeAll {
 
 Describe "スクリプトの形" {
     It "どれも構文の誤りが無い" {
-        foreach ($path in $script:Install, $script:NewCertificate, $script:Build) {
+        foreach ($path in $script:Install, $script:NewCertificate, $script:Build, $script:Verify) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $null, [ref] $errors) | Out-Null
             $errors | Should -BeNullOrEmpty -Because $path

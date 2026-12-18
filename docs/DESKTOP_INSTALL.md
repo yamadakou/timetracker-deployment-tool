@@ -42,7 +42,7 @@ TTDeployTool のデスクトップアプリ（Windows）は、GitHub の [Releas
 
 ## 4. 署名の証明書の準備（リポジトリの管理者。最初に 1 回だけ）
 
-リリース（GitHub Actions の「Create Release」）は、リポジトリのシークレットの証明書でアプリに署名します。シークレットが無いと、リリースは最初の手順で止まります。
+リリース（GitHub Actions の「Create Release」の検証と公開）は、リポジトリのシークレットの証明書でアプリに署名します。シークレットが無いと、検証のデスクトップアプリの手順で止まります（Release は作られません）。
 
 1. Windows の PowerShell で、リポジトリの `scripts/new-desktop-signing-certificate.ps1` を実行します（Windows PowerShell 5.1 でも PowerShell 7 でも動きます）。
    ```powershell
@@ -68,3 +68,7 @@ Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq "CN=TT
 ```
 
 評価用に CI の成果物から入れたアプリ（ID が `TTDeployTool.BlazorPrototype` のもの）は別のアプリとして残るため、同じように「設定」→「アプリ」から外してください。
+
+## 6. 公開の前に試す（リポジトリの管理者）
+
+Create Release の検証（`mode=verify`）が通ると、その実行の Artifacts の `release-desktop` に、公開するものと同じ `ttdeploytool-desktop-vX.Y.Z.zip` が入ります（30 日）。DL して展開し、2 と同じ手順で入れると、公開の前に実機で確かめられます。公開（`mode=publish`）は同じ zip を Release に載せるため、検証の版を入れた PC は、公開の後に入れ直す必要はありません。

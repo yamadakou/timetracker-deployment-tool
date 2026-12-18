@@ -504,65 +504,11 @@ jobs:
         $owner = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $dir "ttdeploytool-desktop.cer"))
         if ($published.Thumbprint -ne $owner.Thumbprint) { throw "リリースに付く .cer（$($published.Thumbprint)）が、作った証明書（$($owner.Thumbprint)）と違います。" }
 
-    - name: Remove the app, the certificate and Windows App Runtime (like a new PC)
+    # 3)〜5) は、リリースの検証（release-build.yml の desktop）と同じスクリプト
+    - name: Install the zip like a new PC and start the app (same as the release)
       if: ${{ !cancelled() && steps.signing.outcome == 'success' }}
       shell: pwsh
-      run: |
-        # 前の手順で起動したアプリが残っていると、Windows App Runtime が「使用中」で外せなかった（CI の 4488bd5）ため、先に止める
-        Get-Process -Name ttdeploytool-blazor -ErrorAction SilentlyContinue | Stop-Process -Force
-        Start-Sleep -Seconds 2
-        Get-AppxPackage -Name TTDeployTool | Remove-AppxPackage
-        Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq "CN=TTDeployTool" | Remove-Item
-        # Windows App Runtime（フレームワーク）は、ほかに使うアプリが無ければ外せる。外せなければ、入っているまま確かめる（記録に残す）
-        $runtime = @(Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.2*")
-        Write-Host "外す前の Windows App Runtime 2: $(($runtime | ForEach-Object { "$($_.Name) $($_.Version) $($_.Architecture)" }) -join ' / ')"
-        foreach ($package in $runtime) {
-          try { Remove-AppxPackage -Package $package.PackageFullName -ErrorAction Stop; Write-Host "外しました: $($package.PackageFullName)" }
-          catch { Write-Host "外せませんでした（ほかのアプリが使っているなど）: $($package.PackageFullName): $($_.Exception.Message)" }
-        }
-        $left = @(Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.2*")
-        "runtimeRemoved=$($left.Count -eq 0)" | Set-Content TestResults/bundle-runtime-removed.txt
-        Write-Host "外した後の Windows App Runtime 2: $(if ($left.Count -eq 0) { 'なし' } else { ($left | ForEach-Object { $_.PackageFullName }) -join ' / ' })"
-        if (Get-AppxPackage -Name TTDeployTool) { throw "TTDeployTool を外せませんでした。" }
-        if (Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq "CN=TTDeployTool") { throw "証明書を外せませんでした。" }
-
-    - name: Install from the zip with the install script (same as users)
-      if: ${{ !cancelled() && steps.signing.outcome == 'success' }}
-      shell: pwsh
-      run: |
-        Expand-Archive BundlePackages/ttdeploytool-desktop-v1.0.1.zip -DestinationPath BundleDist
-        Get-ChildItem BundleDist -Recurse -File | ForEach-Object { "{0} ({1} MB)" -f $_.FullName.Substring((Resolve-Path BundleDist).Path.Length + 1), [math]::Round($_.Length / 1MB, 1) }
-        powershell.exe -NoProfile -ExecutionPolicy Bypass -File BundleDist/ttdeploytool-desktop-install.ps1
-        if ($LASTEXITCODE -ne 0) { throw "インストールのスクリプトが失敗しました（終了コード $LASTEXITCODE）。" }
-        $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path BundleDist/ttdeploytool-desktop.cer).Path)
-        if (-not (Test-Path "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)")) { throw "証明書が「信頼されたユーザー」に入っていません。" }
-        $installed = Get-AppxPackage -Name TTDeployTool
-        Write-Host "入った版: $($installed.Version)（$($installed.Architecture)）/ 依存: $(($installed.Dependencies | ForEach-Object { "$($_.Name) $($_.Version)" }) -join ', ')"
-        if ($installed.Version -ne "1.0.1.0") { throw "入った版が $($installed.Version) です（期待: 1.0.1.0）。" }
-        $runtime = @(Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.2*")
-        if ($runtime.Count -eq 0) { throw "Windows App Runtime 2 が入っていません。" }
-        Write-Host "Windows App Runtime 2: $(($runtime | ForEach-Object { "$($_.Name) $($_.Version)" }) -join ' / ')"
-        "BUNDLE_FAMILY=$($installed.PackageFamilyName)" >> $env:GITHUB_ENV
-
-    - name: Start the installed app and check Windows integration
-      if: ${{ !cancelled() && env.BUNDLE_FAMILY != '' }}
-      shell: pwsh
-      run: |
-        $data = Join-Path $env:LOCALAPPDATA "Packages\$($env:BUNDLE_FAMILY)\LocalState"
-        New-Item -ItemType Directory -Force -Path $data | Out-Null
-        $report = Join-Path $data "check-report.json"
-        Remove-Item $report -ErrorAction SilentlyContinue
-        Set-Content -Path (Join-Path $data "check-request") -Value "check"
-        Start-Process "shell:AppsFolder\$($env:BUNDLE_FAMILY)!App"
-        for ($i = 0; $i -lt 120 -and -not (Test-Path $report); $i++) { Start-Sleep -Seconds 1 }
-        if (-not (Test-Path $report)) { throw "入れたアプリが確認の結果を書きませんでした（起動しなかったおそれ）。" }
-        Start-Sleep -Seconds 2
-        Get-Content $report
-        Copy-Item $report TestResults/integration-bundle.json
-        $result = Get-Content $report -Raw | ConvertFrom-Json
-        if (-not $result.packaged) { throw "パッケージのアプリとして動いていません。" }
-        if (-not $result.shellRendered) { throw "画面が描かれませんでした。" }
-        if ($result.webView2Runtime -notmatch '^\d') { throw "WebView2 のランタイムを読めませんでした: $($result.webView2Runtime)" }
+      run: ./.github/scripts/verify-desktop-install.ps1 -Zip BundlePackages/ttdeploytool-desktop-v1.0.1.zip -ExpectedVersion 1.0.1.0 -ResultsDir TestResults
 
     - name: Upload test results
       if: always()

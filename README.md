@@ -570,7 +570,7 @@ CLI と同じ機能を、[MCP（Model Context Protocol）](https://modelcontextp
 
 ### デスクトップアプリ
 
-CLI や AI アシスタントを使わずに、Windows の画面の操作で同じことを行えるアプリです（Blazor Hybrid: WPF と WebView2）。[Releases](https://github.com/yamadakou/timetracker-deployment-tool/releases) から `ttdeploytool-desktop-vX.Y.Z.zip`（アプリ〔x64・arm64〕・署名の証明書・インストールのスクリプト・依存するパッケージ）を DL して展開し、スクリプトを実行して入れます（最初の 1 回だけ、証明書を入れるために管理者の確認が出ます）。手順・更新・アンインストールは [デスクトップアプリのインストール（docs/DESKTOP_INSTALL.md）](docs/DESKTOP_INSTALL.md) を参照してください。Microsoft Store では配布しません。リリースは、GitHub Actions の「Create Release」で版を入れて実行すると、CLI・MCP サーバーと一緒に、TTDeployTool の自己署名の証明書（リポジトリのシークレット）で署名したパッケージを作ります。評価用には、CI（`ci.yml` の `blazor-prototype-windows` ジョブ）の成果物 `ttdeploytool-blazor-prototype-msix` に、その実行だけの証明書で署名した `.msix` が入ります（導入と確認の手順: [docs/design/desktop/desktop-blazor-hybrid-check.md](docs/design/desktop/desktop-blazor-hybrid-check.md)）。
+CLI や AI アシスタントを使わずに、Windows の画面の操作で同じことを行えるアプリです（Blazor Hybrid: WPF と WebView2）。[Releases](https://github.com/yamadakou/timetracker-deployment-tool/releases) から `ttdeploytool-desktop-vX.Y.Z.zip`（アプリ〔x64・arm64〕・署名の証明書・インストールのスクリプト・依存するパッケージ）を DL して展開し、スクリプトを実行して入れます（最初の 1 回だけ、証明書を入れるために管理者の確認が出ます）。手順・更新・アンインストールは [デスクトップアプリのインストール（docs/DESKTOP_INSTALL.md）](docs/DESKTOP_INSTALL.md) を参照してください。Microsoft Store では配布しません。リリースは、GitHub Actions の「Create Release」で 2 段階で行います（下の「リリース」）。デスクトップアプリは、TTDeployTool の自己署名の証明書（リポジトリのシークレット）で署名します。評価用には、CI（`ci.yml` の `blazor-prototype-windows` ジョブ）の成果物 `ttdeploytool-blazor-prototype-msix` に、その実行だけの証明書で署名した `.msix` が入ります（導入と確認の手順: [docs/design/desktop/desktop-blazor-hybrid-check.md](docs/design/desktop/desktop-blazor-hybrid-check.md)）。
 
 - できること: Azure へのサインイン（Windows のアカウント。`az login` は不要）、サブスクリプションの選択、デプロイ（計画 → 確認 → 実行）、状態の確認、削除（アプリ名の入力で確認）、ローカル検証（Dry-run）の docker-compose.yml と .env の保存
 - 安全策は CLI・MCP サーバーと同じです（実行の前に計画を示す、DB のデータが失われる更新は同意のチェックが必要、実行の直前に計画を作り直して状態が変わっていれば実行しない）
@@ -736,6 +736,11 @@ dotnet publish .\src\TTDeployTool.Controller.Cli\TTDeployTool.Controller.Cli.csp
 - システムテスト（本物の Azure に対するテスト。料金がかかります）: 準備と実行の方法は [docs/SYSTEM_TESTS.md](docs/SYSTEM_TESTS.md) を参照してください。ローカルでは `scripts/run-system-tests.ps1`（または `.sh`）、CI では GitHub Actions の **System Test** ワークフローを手動で実行します
 - セットアップウィザードとログインの確認（ブラウザーを使う E2E テスト。Playwright）: TimeTracker のライセンスキーとサンプルデータベースのユーザー（`TT_E2E_LICENSE_KEY` / `TT_E2E_SAMPLE_LOGIN` / `TT_E2E_SAMPLE_PASSWORD`）がある場合に、サンプルデータベースの作成と、そのユーザーでのログインまでを確かめます。ローカルの docker compose（PostgreSQL / SQL Server）では PR の CI（ubuntu）で毎回、Azure ではシステムテストの中で実行します（[docs/SYSTEM_TESTS.md](docs/SYSTEM_TESTS.md)）
 - CI（`.github/workflows/ci.yml`）: PR と `main` への push のたびに、ビルドと単体テスト・スクリプトのテスト・上の E2E テスト・MCP サーバーのイメージの確認・デスクトップアプリの配布用のパッケージの作成・確認とインストールのスクリプトでの導入・デスクトップアプリの UI テスト（署名した MSIX を導入して画面を操作する）を実行します。変更がドキュメント（`docs/` の下と `*.md`）だけのときは省きます（Actions の **CI** → Run workflow で手動実行すると、変更にかかわらずすべて実行します）
+- リリース（`.github/workflows/tag-release.yml`）: Actions の **Create Release** → Run workflow で、版（例: `1.0.1`。`v` は付けない）と mode を入れて 2 回実行します。
+  1. `mode=verify`（検証）: 実行したブランチの最新のコミットに検証のタグ `vX.Y.Z-verify.N`（N は 1 からの連番）を付け、テスト・CLI と MCP サーバーの EXE・デスクトップアプリ（本物の証明書で署名し、ランナーに入れて起動して確かめる）・MCP サーバーのイメージ（`:X.Y.Z-verify.N`）を作ります。Release は作らず、成果物はその実行の Artifacts（30 日）に置きます（実機で確かめられます）
+  2. `mode=publish`（公開）: 最新の検証が成功していれば、同じコミットにタグ `vX.Y.Z` を付け、検証の成果物を作り直さずに Release に載せ、イメージに `:X.Y.Z` と `:latest` を付けます。検証に失敗したら、直してから検証をやり直します（連番が増えます）
+  
+  タグ `vX.Y.Z` を手で push した場合は、検証と公開を 1 回の実行で行います（`.github/workflows/release.yml`）。
 - リンク切れのチェック（[lychee](https://github.com/lycheeverse/lychee)。設定は `lychee.toml`）: Markdown の中のファイルと見出し（`#...`）へのリンクは、CI の `links` ジョブで PR と `main` への push のたびに確かめます（ドキュメントだけの変更でも省きません）。外部のサイトへのリンクは、相手の都合で一時的に失敗することがあるため、**Links** ワークフロー（`.github/workflows/links.yml`）で月 1 回確かめ、切れていればラベル `link-check` の Issue で知らせます（Actions の **Links** → Run workflow で手動でも実行できます）
 
 ### 設計概要

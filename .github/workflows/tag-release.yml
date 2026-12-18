@@ -1,12 +1,16 @@
 name: Create Release
-# 実行の一覧で、どの版のリリースかが分かるようにする
-run-name: Create Release v${{ inputs.version }}
+# 実行の一覧で、どの版の・どちらの実行かが分かるようにする
+run-name: Create Release v${{ inputs.version }} (${{ inputs.mode }})
 
-# 版の番号を入れて実行すると、実行したブランチ（ふつうは main）の最新のコミットにタグ vX.Y.Z を付けて push し、
-# release.yml を呼んで CLI・MCP サーバー（EXE とコンテナイメージ）・デスクトップアプリ（署名した .msixbundle）をリリースする
-# （オーナーの依頼、2026-12-17。docs/design/desktop/desktop-blazor-hybrid.md の 16.27）。
+# 2 段階でリリースする（オーナーの依頼、2026-12-18。docs/design/desktop/desktop-blazor-hybrid.md の 16.30）。
+# 1. mode=verify（検証）: 実行したブランチ（ふつうは main）の最新のコミットに検証のタグ vX.Y.Z-verify.N（N は 1 からの連番）を付け、
+#    CLI・MCP サーバー・デスクトップアプリを作って確かめる（release-build.yml。デスクトップアプリは本物の証明書で署名し、ランナーに入れて起動する）。
+#    成果物はこの実行の成果物（artifact。30 日）に置き、イメージは :X.Y.Z-verify.N で push する。Release は作らない
+# 2. mode=publish（公開）: 最新の検証のタグの実行が成功していれば、同じコミットにタグ vX.Y.Z を付け、その実行の成果物を作り直さずに Release に載せ、
+#    イメージに :X.Y.Z と :latest の名前を付け足す（release-publish.yml）。検証に失敗したら、直してから検証をやり直す（連番が 1 つ増える）
+# 検証のタグの注記に、その実行の ID を書き、公開のときに成果物を取る実行を探す。
 # 既定のトークン（GITHUB_TOKEN）で push したタグでは、ほかのワークフロー（release.yml の on: push: tags）が動かない（GitHub の仕様）ため、
-# release.yml を workflow_call で直接呼ぶ。タグを手で push しても、これまでどおり release.yml だけでリリースできる
+# release-build.yml・release-publish.yml を workflow_call で直接呼ぶ。タグ vX.Y.Z を手で push しても、release.yml でリリースできる（検証なしの 1 回の実行）
 on:
   workflow_dispatch:
     inputs:
@@ -14,6 +18,13 @@ on:
         description: "リリースする版 X.Y.Z（v は付けない。今までの最新の版より大きくする）"
         required: true
         type: string
+      mode:
+        description: "verify: 検証のタグ vX.Y.Z-verify.N で作って確かめる（Release は作らない）／ publish: 最新の検証の成果物を vX.Y.Z として公開する"
+        required: true
+        type: choice
+        options:
+          - verify
+          - publish
 
 concurrency:
   group: create-release
@@ -23,12 +34,17 @@ permissions:
   contents: read
 
 jobs:
-  tag:
+  prepare:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # 公開のとき、検証の実行の結果と成果物を読むため
+      actions: read
     outputs:
+      ref: ${{ steps.tag.outputs.ref }}
       tag: ${{ steps.tag.outputs.tag }}
+      image_tag: ${{ steps.tag.outputs.image_tag }}
+      run_id: ${{ steps.tag.outputs.run_id }}
 
     steps:
     - uses: actions/checkout@v6
@@ -36,40 +52,119 @@ jobs:
         # 今までのタグと比べるため、すべての履歴とタグを取る
         fetch-depth: 0
 
-    # 版の形（X.Y.Z）・まだ無いタグか・今までの最新の版より大きいかを確かめてから、タグを付けて push する
+    # 版の形（X.Y.Z）・正式のタグがまだ無いか・今までの最新の版より大きいかを確かめる。
+    # 検証のとき: 次の連番の検証のタグを付けて push する。公開のとき: 最新の検証のタグの実行が成功し、成果物が残っていれば、同じコミットに正式のタグを付けて push する
     - name: Create and push the tag
       id: tag
       env:
         VERSION: ${{ inputs.version }}
+        MODE: ${{ inputs.mode }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         set -euo pipefail
         if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-          echo "::error::版 '$VERSION' は X.Y.Z の形ではありません（例: 1.0.0。v は付けない）。"
+          echo "::error::版 '$VERSION' は X.Y.Z の形ではありません（例: 1.0.1。v は付けない）。"
           exit 1
         fi
         tag="v$VERSION"
         if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-          echo "::error::タグ $tag は既にあります。"
+          echo "::error::タグ $tag は既にあります（この版は公開済みです）。"
           exit 1
         fi
-        latest=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | sed 's/^v//' | sort -V | tail -n 1)
+        # 今までの最新の版は、正式のタグ（vX.Y.Z。検証のタグ vX.Y.Z-verify.N を除く）から読む
+        latest=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n 1 || true)
         if [[ -n "$latest" && "$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]]; then
           echo "::error::版 $VERSION は、今までの最新の版 $latest より大きくしてください（デスクトップアプリのパッケージは版を上げないと更新できません）。"
           exit 1
         fi
+        # この版の検証のタグの最新の連番
+        last=$(git tag --list "$tag-verify.*" | sed -E "s/^$tag-verify\.//" | grep -E '^[0-9]+$' | sort -n | tail -n 1 || true)
         git config user.name "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        git tag -a "$tag" -m "$tag"
-        git push origin "$tag"
-        echo "tag=$tag" >> "$GITHUB_OUTPUT"
-        echo "タグ $tag を $(git rev-parse --short HEAD)（${GITHUB_REF_NAME}）に付けました（前の版: ${latest:-なし}）。" >> "$GITHUB_STEP_SUMMARY"
 
-  release:
-    needs: tag
+        if [[ "$MODE" == "verify" ]]; then
+          verify="$tag-verify.$(( ${last:-0} + 1 ))"
+          git tag -a "$verify" -m "$verify" -m "run: $GITHUB_RUN_ID"
+          git push origin "$verify"
+          {
+            echo "ref=$verify"
+            echo "image_tag=${verify#v}"
+          } >> "$GITHUB_OUTPUT"
+          echo "検証のタグ $verify を $(git rev-parse --short HEAD)（${GITHUB_REF_NAME}）に付けました（前の版: ${latest:-なし}）。" >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+
+        # 公開: 最新の検証のタグの実行が成功し、成果物が残っているか
+        if [[ -z "$last" ]]; then
+          echo "::error::版 $VERSION の検証のタグ（$tag-verify.N）がありません。先に mode=verify で実行してください。"
+          exit 1
+        fi
+        verify="$tag-verify.$last"
+        run_id=$(git for-each-ref "refs/tags/$verify" --format='%(contents)' | sed -nE 's/^run: ([0-9]+)$/\1/p' | head -n 1)
+        if [[ -z "$run_id" ]]; then
+          echo "::error::検証のタグ $verify の注記に、実行の ID がありません。"
+          exit 1
+        fi
+        conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.conclusion // .status')
+        if [[ "$conclusion" != "success" ]]; then
+          echo "::error::検証 $verify の実行（$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id）が成功していません（$conclusion）。直してから mode=verify でやり直してください。"
+          exit 1
+        fi
+        artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" --jq '[.artifacts[] | select(.expired | not) | .name] | join(" ")')
+        for name in release-cli release-desktop; do
+          if [[ " $artifacts " != *" $name "* ]]; then
+            echo "::error::検証 $verify の成果物 $name がありません（保存期間の 30 日を過ぎたなど）。mode=verify でやり直してください。"
+            exit 1
+          fi
+        done
+        commit=$(git rev-list -n 1 "$verify")
+        git tag -a "$tag" -m "$tag" -m "verified by $verify (run: $run_id)" "$commit"
+        git push origin "$tag"
+        {
+          echo "tag=$tag"
+          echo "run_id=$run_id"
+          echo "image_tag=${verify#v}"
+        } >> "$GITHUB_OUTPUT"
+        echo "タグ $tag を、検証 $verify と同じコミット $(git rev-parse --short "$commit") に付けました（成果物は実行 $run_id のもの。前の版: ${latest:-なし}）。" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: prepare
+    if: inputs.mode == 'verify'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/release-build.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+      version: ${{ inputs.version }}
+      image_tag: ${{ needs.prepare.outputs.image_tag }}
+    secrets: inherit
+
+  verified:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+    - name: Summary
+      env:
+        VERIFY: ${{ needs.prepare.outputs.ref }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        {
+          echo "検証 $VERIFY が通りました。成果物はこの実行の Artifacts（release-cli・release-desktop。30 日）にあり、実機で確かめられます（release-desktop の zip を展開して、ttdeploytool-desktop-install.ps1 を実行）。"
+          echo "公開するには、Create Release を version=$VERSION、mode=publish で実行してください。"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: prepare
+    if: inputs.mode == 'publish'
     permissions:
       contents: write
       packages: write
-    uses: ./.github/workflows/release.yml
+      actions: read
+    uses: ./.github/workflows/release-publish.yml
     with:
-      tag: ${{ needs.tag.outputs.tag }}
+      tag: ${{ needs.prepare.outputs.tag }}
+      version: ${{ inputs.version }}
+      run_id: ${{ needs.prepare.outputs.run_id }}
+      image_source: ${{ needs.prepare.outputs.image_tag }}
     secrets: inherit

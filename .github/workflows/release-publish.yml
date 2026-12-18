@@ -1,0 +1,85 @@
+name: Release Publish
+
+# release-build.yml で作って確かめた成果物を、作り直さずに GitHub Release に載せ、コンテナイメージに版と latest の名前を付け足す
+# （docs/design/desktop/desktop-blazor-hybrid.md の 16.30）。「Create Release」（tag-release.yml）の「公開」と、タグ vX.Y.Z の push（release.yml）から呼ぶ。
+# 成果物は run_id の実行（検証の実行、または同じ実行）から取る（保存期間は 30 日）
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "公開するタグ（vX.Y.Z。呼ぶ側が作って push したもの）"
+        required: true
+        type: string
+      version:
+        description: "版 X.Y.Z"
+        required: true
+        type: string
+      run_id:
+        description: "成果物（release-cli・release-desktop）を作った実行の ID"
+        required: true
+        type: string
+      image_source:
+        description: "版と latest の名前を付け足す、push 済みのイメージの名前（タグ。例: 1.0.1-verify.1）"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # 別の実行の成果物を取るため
+      actions: read
+
+    steps:
+    - uses: actions/download-artifact@v7
+      with:
+        name: release-cli
+        path: out
+        run-id: ${{ inputs.run_id }}
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+
+    - uses: actions/download-artifact@v7
+      with:
+        name: release-desktop
+        path: out
+        run-id: ${{ inputs.run_id }}
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+
+    # 成果物がそろっているかを確かめてから、Release を作る（CLI・MCP サーバー・デスクトップアプリの zip と、署名の証明書の公開鍵）
+    - name: Create GitHub Release
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG: ${{ inputs.tag }}
+      run: |
+        set -euo pipefail
+        files=("out/ttdeploytool-cli-$TAG.zip" "out/ttdeploytool-mcp-$TAG.zip" "out/ttdeploytool-desktop-$TAG.zip" "out/ttdeploytool-desktop.cer")
+        for f in "${files[@]}"; do
+          if [[ ! -f "$f" ]]; then echo "::error::成果物 $f がありません（実行 ${{ inputs.run_id }}）。"; ls -la out; exit 1; fi
+        done
+        gh release create "$TAG" "${files[@]}" --repo "${{ github.repository }}" --verify-tag --title "$TAG" --generate-notes
+        echo "Release $TAG を作りました（成果物は実行 ${{ inputs.run_id }} のもの）。" >> "$GITHUB_STEP_SUMMARY"
+
+  image:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+    - name: Log in to GHCR
+      run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+    # 作り直さずに、確かめたイメージに名前を付け足す
+    - name: Tag the image with the version and latest
+      env:
+        RELEASE_VERSION: ${{ inputs.version }}
+        IMAGE_SOURCE: ${{ inputs.image_source }}
+      run: |
+        image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ttdeploytool-mcp
+        docker buildx imagetools create -t "$image:$RELEASE_VERSION" -t "$image:latest" "$image:$IMAGE_SOURCE"
+        echo "イメージ $image:$IMAGE_SOURCE に $RELEASE_VERSION と latest を付けました。" >> "$GITHUB_STEP_SUMMARY"
