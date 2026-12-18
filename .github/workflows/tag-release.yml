@@ -3,7 +3,7 @@ name: Create Release
 run-name: Create Release v${{ inputs.version }}
 
 # 版の番号を入れて実行すると、実行したブランチ（ふつうは main）の最新のコミットにタグ vX.Y.Z を付けて push し、
-# release.yml を呼んで CLI・MCP サーバー（EXE とコンテナイメージ）・デスクトップアプリ（Store 用のパッケージ）をリリースする
+# release.yml を呼んで CLI・MCP サーバー（EXE とコンテナイメージ）・デスクトップアプリ（署名した .msixbundle）をリリースする
 # （オーナーの依頼、2026-12-17。docs/design/desktop/desktop-blazor-hybrid.md の 16.27）。
 # 既定のトークン（GITHUB_TOKEN）で push したタグでは、ほかのワークフロー（release.yml の on: push: tags）が動かない（GitHub の仕様）ため、
 # release.yml を workflow_call で直接呼ぶ。タグを手で push しても、これまでどおり release.yml だけでリリースできる
@@ -54,7 +54,7 @@ jobs:
         fi
         latest=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | sed 's/^v//' | sort -V | tail -n 1)
         if [[ -n "$latest" && "$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]]; then
-          echo "::error::版 $VERSION は、今までの最新の版 $latest より大きくしてください（Store のパッケージは版を上げないと更新できません）。"
+          echo "::error::版 $VERSION は、今までの最新の版 $latest より大きくしてください（デスクトップアプリのパッケージは版を上げないと更新できません）。"
           exit 1
         fi
         git config user.name "github-actions[bot]"

@@ -1,0 +1,116 @@
+<#
+  デスクトップアプリの配布のスクリプト（scripts/install-desktop.ps1・scripts/new-desktop-signing-certificate.ps1・
+  .github/scripts/build-desktop-msix.ps1）のテスト（Pester 5 以上）。
+  インストールのスクリプトは、Windows だけのコマンド（Get-AppxPackage・Add-AppxPackage・Start-Process・証明書のストア）を差し替えて流れを確かめる。
+
+  実行: Invoke-Pester ./tests/scripts
+#>
+
+BeforeAll {
+    $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $script:Install = Join-Path $repo "scripts/install-desktop.ps1"
+    $script:NewCertificate = Join-Path $repo "scripts/new-desktop-signing-certificate.ps1"
+    $script:Build = Join-Path $repo ".github/scripts/build-desktop-msix.ps1"
+
+    # Linux には無い Windows のコマンドを、差し替えられるように用意する
+    foreach ($name in "Get-AppxPackage", "Add-AppxPackage") {
+        if (-not (Get-Command $name -ErrorAction SilentlyContinue)) { Set-Item "function:global:$name" { param([string] $Name, [string] $Path) } }
+    }
+
+    # 自己署名の証明書の公開鍵（.cer）を書く
+    function script:New-Cer([string] $Path) {
+        $rsa = [Security.Cryptography.RSA]::Create(2048)
+        $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=TTDeployTool", $rsa,
+            [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $cert = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddYears(1))
+        [IO.File]::WriteAllBytes($Path, $cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+        return $cert.Thumbprint
+    }
+}
+
+Describe "スクリプトの形" {
+    It "どれも構文の誤りが無い" {
+        foreach ($path in $script:Install, $script:NewCertificate, $script:Build) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $null, [ref] $errors) | Out-Null
+            $errors | Should -BeNullOrEmpty -Because $path
+        }
+    }
+
+    It "利用者・オーナーが Windows PowerShell 5.1 で動かすスクリプトは UTF-8 の BOM 付き（無いと日本語を読み違える）" {
+        foreach ($path in $script:Install, $script:NewCertificate) {
+            $bytes = [IO.File]::ReadAllBytes($path)
+            ($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF) -Because $path
+        }
+    }
+
+    It "インストールのスクリプトは PowerShell 7 を求めない" {
+        Get-Content $script:Install -Raw | Should -Not -Match "#Requires -Version 7"
+    }
+}
+
+Describe "install-desktop.ps1" {
+    BeforeEach {
+        $script:Work = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
+        New-Item -ItemType Directory -Path $script:Work | Out-Null
+        Copy-Item $script:Install (Join-Path $script:Work "ttdeploytool-desktop-install.ps1")
+        $script:Script = Join-Path $script:Work "ttdeploytool-desktop-install.ps1"
+        $script:Thumbprint = New-Cer (Join-Path $script:Work "ttdeploytool-desktop.cer")
+        foreach ($v in "1.0.2", "1.0.10", "1.0.9") { Set-Content (Join-Path $script:Work "ttdeploytool-desktop-v$v.msixbundle") "x" }
+        # 証明書が入っているか（差し替えたコマンドの中から読み書きするため、スコープによらない環境変数に持つ）
+        $env:TT_TEST_TRUSTED = ""
+        # 証明書のストアだけ差し替え、ファイルは本物の Test-Path で確かめる
+        Mock Test-Path { Microsoft.PowerShell.Management\Test-Path -Path $Path }
+        Mock Test-Path { $env:TT_TEST_TRUSTED -eq "1" } -ParameterFilter { $Path -like "Cert:\LocalMachine\TrustedPeople\*" }
+        Mock Start-Process { $env:TT_TEST_TRUSTED = "1" }
+        Mock Add-AppxPackage { }
+        Mock Get-AppxPackage { $null }
+    }
+
+    AfterEach {
+        Remove-Item -Recurse -Force $script:Work
+        Remove-Item Env:TT_TEST_TRUSTED -ErrorAction SilentlyContinue
+    }
+
+    It "証明書が入っていれば管理者の確認を出さず、版の大きいバンドルを入れる" {
+        $env:TT_TEST_TRUSTED = "1"
+        & $script:Script *> $null
+        Should -Invoke Start-Process -Times 0
+        Should -Invoke Add-AppxPackage -Times 1 -ParameterFilter { $Path -like "*ttdeploytool-desktop-v1.0.10.msixbundle" }
+    }
+
+    It "証明書が無ければ、管理者として「信頼されたユーザー」に入れてから、アプリを入れる" {
+        & $script:Script *> $null
+        Should -Invoke Start-Process -Times 1 -ParameterFilter { $Verb -eq "RunAs" -and ($ArgumentList -join " ") -like "*Cert:\LocalMachine\TrustedPeople*" }
+        Should -Invoke Test-Path -ParameterFilter { $Path -eq "Cert:\LocalMachine\TrustedPeople\$($script:Thumbprint)" }
+        Should -Invoke Add-AppxPackage -Times 1
+    }
+
+    It "管理者の確認で断られれば、アプリを入れずに止まる" {
+        Mock Start-Process { }
+        { & $script:Script *> $null } | Should -Throw "*署名の証明書を入れられませんでした*"
+        Should -Invoke Add-AppxPackage -Times 0
+    }
+
+    It "バンドルが無ければ止まる" {
+        Remove-Item (Join-Path $script:Work "*.msixbundle")
+        { & $script:Script *> $null } | Should -Throw "*msixbundle が*ありません*"
+    }
+
+    It "証明書のファイルが無ければ止まる" {
+        Remove-Item (Join-Path $script:Work "ttdeploytool-desktop.cer")
+        { & $script:Script *> $null } | Should -Throw "*ttdeploytool-desktop.cer を DL して*"
+    }
+
+    It "前の版があれば更新したと伝え、評価版があれば外し方を伝える" {
+        $env:TT_TEST_TRUSTED = "1"
+        Mock Get-AppxPackage { [pscustomobject] @{ Version = "1.0.1.0" } } -ParameterFilter { $Name -eq "TTDeployTool.BlazorPrototype" }
+        # 入れる前は 1.0.0.0、入れた後は 1.0.10.0（Add-AppxPackage が呼ばれたかで変える）
+        Mock Add-AppxPackage { $env:TT_TEST_ADDED = "1" }
+        Mock Get-AppxPackage { [pscustomobject] @{ Version = $(if ($env:TT_TEST_ADDED -eq "1") { "1.0.10.0" } else { "1.0.0.0" }) } } -ParameterFilter { $Name -eq "TTDeployTool" }
+        $output = & $script:Script 6>&1 | Out-String
+        $output | Should -Match "評価版（TTDeployTool.BlazorPrototype）"
+        Remove-Item Env:TT_TEST_ADDED
+        $output | Should -Match "1.0.0.0 から 1.0.10.0 に更新しました"
+    }
+}

@@ -1,5 +1,8 @@
 # デスクトップアプリの Microsoft Store への提出手順
 
+> [!IMPORTANT]
+> **Microsoft Store への提出は、オーナーの判断でやめました（2026-12-18。[`desktop-blazor-hybrid.md`](desktop-blazor-hybrid.md) の 16.29）。** デスクトップアプリは、TTDeployTool の自己署名の証明書で署名した `.msixbundle` を GitHub の Releases から DL して入れます（[`../../DESKTOP_INSTALL.md`](../../DESKTOP_INSTALL.md)）。リリースは Store 用のパッケージ（`.msixupload`）を作らず、リポジトリの変数 `TT_DESKTOP_IDENTITY_NAME`・`TT_DESKTOP_PUBLISHER`・`TT_DESKTOP_PUBLISHER_DISPLAY_NAME` も使いません（`TT_DESKTOP_CLIENT_ID` は使います。2 章のアプリ登録は引き続き有効です）。この文書は、Store に出す場合の記録として残します。
+
 デスクトップアプリ（詳細設計 [`desktop-app.md`](desktop-app.md)、REVIEW_ISSUES No.49）を、Microsoft Store に**限定公開**（Q2）で出すまでの手順です。オーナーが行う作業（アカウント・アプリ名の予約・アプリ登録・提出）と、リポジトリでの設定を、行う順に並べています。
 
 1. Entra ID にサインイン用のアプリを登録する……2 章

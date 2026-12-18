@@ -16,7 +16,7 @@ TimeTracker のコンテナイメージの詳細（クイックスタート、�
 - 利用可能期限（`--expires-on`）: デプロイに期限日を記録します（省略すると今日から 32 日後。再デプロイは今の期限を引き継ぎます）。期限を過ぎると、デスクトップアプリが自動で削除します（CLI と MCP サーバーは削除しません）
 - グループ（`--group`）: 用途・利用者ごとにデプロイを分ける名前を、Azure のタグ（`tt-group`）に記録します（任意。再デプロイで省略すると今のグループを引き継ぎます）。デスクトップアプリのデプロイの一覧で、グループで絞り込み・並べ替えし、まとめて変えられます
 - AI アシスタントからの操作: MCP サーバー（`ttdeploytool-mcp`）で、同じ操作を AI アシスタントとの対話で行えます（[MCP サーバーの利用者向けマニュアル](docs/MCP_SERVER.md)）
-- 画面での操作: Windows のデスクトップアプリで、同じ操作を画面から行えます（[デスクトップアプリ](#デスクトップアプリ)。Microsoft Store での配布は準備中です）
+- 画面での操作: Windows のデスクトップアプリで、同じ操作を画面から行えます（[デスクトップアプリ](#デスクトップアプリ)。Releases から DL して入れます）
 
 > [!NOTE]
 > DB と Redis も **コンテナ** として Container Apps の中で動かします。Azure Database for PostgreSQL や Azure SQL Database などの PaaS の DB、Azure Cache for Redis は作りません。
@@ -570,7 +570,7 @@ CLI と同じ機能を、[MCP（Model Context Protocol）](https://modelcontextp
 
 ### デスクトップアプリ
 
-CLI や AI アシスタントを使わずに、Windows の画面の操作で同じことを行えるアプリです（Blazor Hybrid: WPF と WebView2）。Microsoft Store の限定公開で配布する予定で、**Store での配布は準備中**です。v1.0.0 から、リリースに Store 用のパッケージ（`ttdeploytool-desktop-vX.Y.Z.msixupload`。x64・arm64）を添付しています。これは Partner Center に提出するためのもので、そのままでは PC に入れられません。評価用には、CI（`ci.yml` の `blazor-prototype-windows` ジョブ）の成果物 `ttdeploytool-blazor-prototype-msix` に、その実行だけの証明書で署名した `.msix` が入ります（導入と確認の手順: [docs/design/desktop/desktop-blazor-hybrid-check.md](docs/design/desktop/desktop-blazor-hybrid-check.md)）。リリースは、GitHub Actions の「Create Release」で版を入れて実行すると、CLI・MCP サーバーと一緒に Store 用のパッケージ（`.msixupload`。x64・arm64）を作ります（[docs/design/desktop/desktop-app-store.md](docs/design/desktop/desktop-app-store.md) の 4）。
+CLI や AI アシスタントを使わずに、Windows の画面の操作で同じことを行えるアプリです（Blazor Hybrid: WPF と WebView2）。[Releases](https://github.com/yamadakou/timetracker-deployment-tool/releases) から `ttdeploytool-desktop-vX.Y.Z.msixbundle`（x64・arm64）・`ttdeploytool-desktop.cer`（署名の証明書）・`ttdeploytool-desktop-install.ps1` を DL し、スクリプトを実行して入れます（最初の 1 回だけ、証明書を入れるために管理者の確認が出ます）。手順・更新・アンインストールは [デスクトップアプリのインストール（docs/DESKTOP_INSTALL.md）](docs/DESKTOP_INSTALL.md) を参照してください。Microsoft Store では配布しません。リリースは、GitHub Actions の「Create Release」で版を入れて実行すると、CLI・MCP サーバーと一緒に、TTDeployTool の自己署名の証明書（リポジトリのシークレット）で署名したパッケージを作ります。評価用には、CI（`ci.yml` の `blazor-prototype-windows` ジョブ）の成果物 `ttdeploytool-blazor-prototype-msix` に、その実行だけの証明書で署名した `.msix` が入ります（導入と確認の手順: [docs/design/desktop/desktop-blazor-hybrid-check.md](docs/design/desktop/desktop-blazor-hybrid-check.md)）。
 
 - できること: Azure へのサインイン（Windows のアカウント。`az login` は不要）、サブスクリプションの選択、デプロイ（計画 → 確認 → 実行）、状態の確認、削除（アプリ名の入力で確認）、ローカル検証（Dry-run）の docker-compose.yml と .env の保存
 - 安全策は CLI・MCP サーバーと同じです（実行の前に計画を示す、DB のデータが失われる更新は同意のチェックが必要、実行の直前に計画を作り直して状態が変わっていれば実行しない）
@@ -587,7 +587,7 @@ CLI や AI アシスタントを使わずに、Windows の画面の操作で同�
 - パスワードは、上の予定を残す場合を除いて保存しません（アプリを終了すると消えます）
 - アプリのデータ（設定・予定・終わったジョブの記録・診断用のログ）は、`%LOCALAPPDATA%\Packages\TTDeployTool_<発行元のハッシュ>\LocalState` に置きます（アンインストールで消えます。中身と開き方は [Windows での確認手順](docs/design/desktop/desktop-app-check.md) の 2.4）
 - 対象: Windows 10（1809 以降）、Windows 11（x64 / arm64）
-- 設計: [docs/design/desktop/desktop-app.md](docs/design/desktop/desktop-app.md)（画面と Windows の部分は [docs/design/desktop/desktop-blazor-hybrid.md](docs/design/desktop/desktop-blazor-hybrid.md)）、構造の図: [docs/design/desktop/README.md](docs/design/desktop/README.md)、実機での確認の手順: [docs/design/desktop/desktop-blazor-hybrid-check.md](docs/design/desktop/desktop-blazor-hybrid-check.md)、Store への提出の手順: [docs/design/desktop/desktop-app-store.md](docs/design/desktop/desktop-app-store.md)、プライバシー ポリシー（案）: [docs/PRIVACY.md](docs/PRIVACY.md)
+- 設計: [docs/design/desktop/desktop-app.md](docs/design/desktop/desktop-app.md)（画面と Windows の部分は [docs/design/desktop/desktop-blazor-hybrid.md](docs/design/desktop/desktop-blazor-hybrid.md)）、構造の図: [docs/design/desktop/README.md](docs/design/desktop/README.md)、実機での確認の手順: [docs/design/desktop/desktop-blazor-hybrid-check.md](docs/design/desktop/desktop-blazor-hybrid-check.md)、インストールの手順: [docs/DESKTOP_INSTALL.md](docs/DESKTOP_INSTALL.md)、プライバシー ポリシー（案）: [docs/PRIVACY.md](docs/PRIVACY.md)
 
 ### コマンドパラメータの説明一覧
 `deploy`（サブコマンドを省略した場合も `deploy`）のオプションです。`delete` のオプションは[リソースの削除（delete）](#リソースの削除delete)を参照してください。
@@ -729,13 +729,13 @@ dotnet publish .\src\TTDeployTool.Controller.Cli\TTDeployTool.Controller.Cli.csp
 - 配布する成果物は、CLI プロジェクト（と MCP サーバーのプロジェクト）を publish して作る[単一ファイルの EXE](https://learn.microsoft.com/ja-jp/dotnet/core/deploying/single-file/overview) だけです
 - TTDeployTool.Domain / TTDeployTool.Application / TTDeployTool.Infrastructure.Azure / TTDeployTool.Common はクラスライブラリ（実行ファイルを作らない）で、単一ファイルの publish の対象ではありません。ライブラリとして配布する必要が出た場合は、`dotnet pack` で NuGet パッケージにすることなどを検討してください
 - ほかの OS 向けには、`-r` を `linux-x64` や `osx-arm64` などに変えて publish します
-- デスクトップアプリ（Blazor Hybrid の WPF のホスト）は Windows でしかビルドできないため、`TTDeployTool.sln` には入れず、`TTDeployTool.Desktop.slnx` を Visual Studio で開いてビルドします。Store 用のパッケージ（`.msixupload`。x64・arm64）は、リリースと同じく `./.github/scripts/build-desktop-store.ps1 -Tag v1.0.0 -OutputDir AppPackages`（PowerShell 7）で作ります。画面の状態と操作（`TTDeployTool.Controller.Desktop.Core`）・画面（`TTDeployTool.Controller.Desktop.Blazor`）とそのテストは Linux でもビルド・テストできます
+- デスクトップアプリ（Blazor Hybrid の WPF のホスト）は Windows でしかビルドできないため、`TTDeployTool.sln` には入れず、`TTDeployTool.Desktop.slnx` を Visual Studio で開いてビルドします。配布用のパッケージ（署名した `.msixbundle`。x64・arm64）は、リリースと同じく `./.github/scripts/build-desktop-msix.ps1 -Tag v1.0.0 -OutputDir AppPackages -CertificateThumbprint <拇印>`（PowerShell 7。証明書は CurrentUser\My のもの）で作ります。画面の状態と操作（`TTDeployTool.Controller.Desktop.Core`）・画面（`TTDeployTool.Controller.Desktop.Blazor`）とそのテストは Linux でもビルド・テストできます
 
 ### テスト
 - 単体テスト: `dotnet test TTDeployTool.sln`（Azure には接続しません）
 - システムテスト（本物の Azure に対するテスト。料金がかかります）: 準備と実行の方法は [docs/SYSTEM_TESTS.md](docs/SYSTEM_TESTS.md) を参照してください。ローカルでは `scripts/run-system-tests.ps1`（または `.sh`）、CI では GitHub Actions の **System Test** ワークフローを手動で実行します
 - セットアップウィザードとログインの確認（ブラウザーを使う E2E テスト。Playwright）: TimeTracker のライセンスキーとサンプルデータベースのユーザー（`TT_E2E_LICENSE_KEY` / `TT_E2E_SAMPLE_LOGIN` / `TT_E2E_SAMPLE_PASSWORD`）がある場合に、サンプルデータベースの作成と、そのユーザーでのログインまでを確かめます。ローカルの docker compose（PostgreSQL / SQL Server）では PR の CI（ubuntu）で毎回、Azure ではシステムテストの中で実行します（[docs/SYSTEM_TESTS.md](docs/SYSTEM_TESTS.md)）
-- CI（`.github/workflows/ci.yml`）: PR と `main` への push のたびに、ビルドと単体テスト・スクリプトのテスト・上の E2E テスト・MCP サーバーのイメージの確認・デスクトップアプリの Store 用のパッケージの作成と確認・デスクトップアプリの UI テスト（署名した MSIX を導入して画面を操作する）を実行します。変更がドキュメント（`docs/` の下と `*.md`）だけのときは省きます（Actions の **CI** → Run workflow で手動実行すると、変更にかかわらずすべて実行します）
+- CI（`.github/workflows/ci.yml`）: PR と `main` への push のたびに、ビルドと単体テスト・スクリプトのテスト・上の E2E テスト・MCP サーバーのイメージの確認・デスクトップアプリの配布用のパッケージの作成・確認とインストールのスクリプトでの導入・デスクトップアプリの UI テスト（署名した MSIX を導入して画面を操作する）を実行します。変更がドキュメント（`docs/` の下と `*.md`）だけのときは省きます（Actions の **CI** → Run workflow で手動実行すると、変更にかかわらずすべて実行します）
 - リンク切れのチェック（[lychee](https://github.com/lycheeverse/lychee)。設定は `lychee.toml`）: Markdown の中のファイルと見出し（`#...`）へのリンクは、CI の `links` ジョブで PR と `main` への push のたびに確かめます（ドキュメントだけの変更でも省きません）。外部のサイトへのリンクは、相手の都合で一時的に失敗することがあるため、**Links** ワークフロー（`.github/workflows/links.yml`）で月 1 回確かめ、切れていればラベル `link-check` の Issue で知らせます（Actions の **Links** → Run workflow で手動でも実行できます）
 
 ### 設計概要

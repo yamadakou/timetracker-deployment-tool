@@ -26,6 +26,17 @@ jobs:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
     steps:
+    # デスクトップアプリの署名の証明書が無いと、desktop ジョブが Release を作った後に失敗し、デスクトップアプリの無い Release が残るため、先に確かめる
+    - name: Check the desktop signing certificate
+      shell: pwsh
+      env:
+        TT_DESKTOP_SIGNING_PFX: ${{ secrets.TT_DESKTOP_SIGNING_PFX }}
+        TT_DESKTOP_SIGNING_PASSWORD: ${{ secrets.TT_DESKTOP_SIGNING_PASSWORD }}
+      run: |
+        if (-not $env:TT_DESKTOP_SIGNING_PFX -or -not $env:TT_DESKTOP_SIGNING_PASSWORD) {
+          throw "シークレット TT_DESKTOP_SIGNING_PFX・TT_DESKTOP_SIGNING_PASSWORD がありません。scripts/new-desktop-signing-certificate.ps1 で証明書を作って登録してください（docs/DESKTOP_INSTALL.md の 4）。"
+        }
+
     - uses: actions/checkout@v6
       with:
         ref: ${{ inputs.tag || github.ref }}
@@ -87,9 +98,9 @@ jobs:
         docker push $image:$version
         docker push $image:latest
 
-  # デスクトップアプリ（Blazor Hybrid の WPF のホスト）の Store 用のパッケージ（.msixupload。署名なし。x64・arm64）を作り、Release に載せる
-  # （docs/design/desktop/desktop-blazor-hybrid.md の 16.27、desktop-app-store.md の 4）。Store への提出は、このファイルを Partner Center にアップロードして行う
-  # （初回の提出は手作業が必要）。オーナーの判断で Blazor Hybrid 版を採用した（2026-12-17）ため、WinUI 3 版（src/TTDeployTool.Controller.Desktop）から切り替えた
+  # デスクトップアプリ（Blazor Hybrid の WPF のホスト）の配布用のパッケージ（x64・arm64 の .msixbundle）を、固定の自己署名の証明書で署名して Release に載せる。
+  # 利用者は、Release から .msixbundle・証明書の公開鍵（.cer）・インストールのスクリプトを DL して入れる（docs/DESKTOP_INSTALL.md）。
+  # Microsoft Store への提出は、オーナーの判断でやめた（docs/design/desktop/desktop-blazor-hybrid.md の 16.29。2026-12-18）
   desktop:
     # テスト（release ジョブ）が成功し、Release ができてから載せる
     needs: release
@@ -113,21 +124,27 @@ jobs:
     - name: Setup MSBuild
       uses: microsoft/setup-msbuild@v2
 
-    # 版はタグから X.Y.Z.0、ID は Partner Center でアプリ名を予約したときの値（リポジトリの変数。未設定なら TTDeployTool / CN=TTDeployTool の仮の値で、
-    # Store には出せないが、ビルドと確認はできる）。手順は docs/design/desktop/desktop-app-store.md
-    - name: Build MSIX for the Store
+    # 版はタグから X.Y.Z.0。署名の証明書は、リポジトリのシークレット（TT_DESKTOP_SIGNING_PFX: PFX の Base64、TT_DESKTOP_SIGNING_PASSWORD: そのパスワード。
+    # 作り方は scripts/new-desktop-signing-certificate.ps1）。証明書の期限が切れた後も入れられるよう、署名に時刻印を付ける。
+    # クライアント ID（リポジトリの変数 TT_DESKTOP_CLIENT_ID）は、未設定なら既定のクライアントでサインインする
+    - name: Build and sign the MSIX bundle
       shell: pwsh
-      run: >
-        ./.github/scripts/build-desktop-store.ps1 -Tag $env:RELEASE_TAG -OutputDir AppPackages
-        -Name "${{ vars.TT_DESKTOP_IDENTITY_NAME }}" -Publisher "${{ vars.TT_DESKTOP_PUBLISHER }}"
-        -PublisherDisplayName "${{ vars.TT_DESKTOP_PUBLISHER_DISPLAY_NAME }}" -ClientId "${{ vars.TT_DESKTOP_CLIENT_ID }}"
+      env:
+        TT_DESKTOP_SIGNING_PFX: ${{ secrets.TT_DESKTOP_SIGNING_PFX }}
+        TT_DESKTOP_SIGNING_PASSWORD: ${{ secrets.TT_DESKTOP_SIGNING_PASSWORD }}
+      run: |
+        ./.github/scripts/build-desktop-msix.ps1 -Tag $env:RELEASE_TAG -OutputDir AppPackages -ClientId "${{ vars.TT_DESKTOP_CLIENT_ID }}" `
+          -CertificatePfxBase64 $env:TT_DESKTOP_SIGNING_PFX -CertificatePassword $env:TT_DESKTOP_SIGNING_PASSWORD -TimestampUrl "http://timestamp.digicert.com"
 
+    # アプリ（.msixbundle）と、署名の証明書の公開鍵（.cer。どの版でも同じ）と、インストールのスクリプトを載せる
     - name: Upload to GitHub Release
       shell: pwsh
       run: |
-        $upload = Get-ChildItem AppPackages -Recurse -Filter *.msixupload | Select-Object -First 1
-        $name = "ttdeploytool-desktop-$($env:RELEASE_TAG).msixupload"
-        Copy-Item $upload.FullName $name
-        gh release upload $env:RELEASE_TAG $name
+        $bundle = Get-ChildItem AppPackages -Recurse -Filter *.msixbundle | Where-Object { $_.FullName -notmatch '\\Dependencies\\' } | Select-Object -First 1
+        $name = "ttdeploytool-desktop-$($env:RELEASE_TAG).msixbundle"
+        Copy-Item $bundle.FullName $name
+        Copy-Item AppPackages/ttdeploytool-desktop.cer ttdeploytool-desktop.cer
+        Copy-Item scripts/install-desktop.ps1 ttdeploytool-desktop-install.ps1
+        gh release upload $env:RELEASE_TAG $name ttdeploytool-desktop.cer ttdeploytool-desktop-install.ps1
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

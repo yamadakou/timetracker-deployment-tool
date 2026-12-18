@@ -296,7 +296,7 @@ jobs:
         path: TestResults
 
   # Blazor Hybrid の試作の Windows の部分（desktop-blazor-hybrid.md の 8）: WPF のホストのビルド、Windows との連携の確認（WAM のハンドル・通知・サインイン時の起動・
-  # 通知領域・DPAPI。トークンは取らない）、WebView2 に CDP でつなぐテスト、.wapproj での MSIX の作成と導入、起動時間とメモリ、Store 用のパッケージ（x64・arm64）。
+  # 通知領域・DPAPI。トークンは取らない）、WebView2 に CDP でつなぐテスト、.wapproj での MSIX の作成と導入、起動時間とメモリ、配布用のパッケージ（x64・arm64 の署名した .msixbundle。インストールのスクリプトで入れる）。
   # Azure は使わない。証明書はこのジョブの中だけで使い、保存しない
   blazor-prototype-windows:
     needs: changes
@@ -466,17 +466,30 @@ jobs:
       shell: pwsh
       run: ./.github/scripts/measure-desktop-app.ps1 -Name "Blazor Hybrid (WPF, MSIX)" -AppUserModelId $env:BLAZOR_AUMID -ProcessName ttdeploytool-blazor -Output TestResults/measure-blazor-msix.json
 
-    # リリース（release.yml の desktop ジョブ）と同じ作り方で、Store 用のパッケージ（.msixupload。x64・arm64）を作って中身を確かめる
-    # （リリースのときに初めて失敗しないように。docs/design/desktop/desktop-blazor-hybrid.md の 16.27）。マニフェストは後で戻す
-    - name: Build the Store package (same as the release)
+    # リリース（release.yml の desktop ジョブ）と同じ作り方で、配布用のパッケージ（x64・arm64 の .msixbundle）を作って署名し、中身を確かめる
+    # （リリースのときに初めて失敗しないように。docs/design/desktop/desktop-blazor-hybrid.md の 16.29）。署名はこのジョブの一時的な証明書で、
+    # 利用者と同じく、リリースに付けるインストールのスクリプトを Windows PowerShell 5.1 で動かして入れる（上で入れた版 1.0.0.0 からの更新になる）。
+    # マニフェストは後で戻す
+    - name: Build, sign and install the MSIX bundle (same as the release)
       if: ${{ !cancelled() }}
       shell: pwsh
       run: |
         try {
-          ./.github/scripts/build-desktop-store.ps1 -Tag v1.0.0 -OutputDir StorePackages
+          ./.github/scripts/build-desktop-msix.ps1 -Tag v1.0.1 -OutputDir BundlePackages -CertificateThumbprint ${{ steps.cert.outputs.thumbprint }}
         } finally {
           git checkout -- src/TTDeployTool.Controller.Desktop.Blazor.Package/Package.appxmanifest
         }
+        $dist = New-Item -ItemType Directory -Force -Path BundleDist
+        $bundle = Get-ChildItem BundlePackages -Recurse -Filter *.msixbundle | Where-Object { $_.FullName -notmatch '\\Dependencies\\' } | Select-Object -First 1
+        Write-Host "Bundle: $($bundle.FullName) ($([math]::Round($bundle.Length / 1MB, 1)) MB)"
+        Copy-Item $bundle.FullName (Join-Path $dist "ttdeploytool-desktop-v1.0.1.msixbundle")
+        Copy-Item BundlePackages/ttdeploytool-desktop.cer $dist
+        Copy-Item scripts/install-desktop.ps1 (Join-Path $dist "ttdeploytool-desktop-install.ps1")
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dist "ttdeploytool-desktop-install.ps1")
+        if ($LASTEXITCODE -ne 0) { throw "インストールのスクリプトが失敗しました（終了コード $LASTEXITCODE）。" }
+        $installed = Get-AppxPackage -Name TTDeployTool
+        Write-Host "入った版: $($installed.Version)（$($installed.Architecture)）"
+        if ($installed.Version -ne "1.0.1.0") { throw "入った版が $($installed.Version) です（期待: 1.0.1.0）。" }
 
     - name: Upload test results
       if: always()

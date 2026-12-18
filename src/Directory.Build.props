@@ -1,10 +1,10 @@
 <Project>
   <!--
-    デスクトップアプリの Store 用のパッケージ（x64・arm64 のバンドル。.github/scripts/build-desktop-store.ps1）を作るとき（/p:DesktopStoreBuild=true）だけ、
+    デスクトップアプリの配布用のパッケージ（x64・arm64 のバンドル。.github/scripts/build-desktop-msix.ps1）を作るとき（/p:DesktopBundleBuild=true）だけ、
     参照のライブラリも両方のアーキテクチャの RID で復元する（.wapproj は参照のライブラリにも RID で問い合わせ、無いと NETSDK1047）。
     コマンドラインの /p:RuntimeIdentifiers に「;」で 2 つ渡すと、1 つの RID の名前として読まれた（NETSDK1083。CI、2026-12-17）ため、ここで決める
   -->
-  <PropertyGroup Condition="'$(DesktopStoreBuild)' == 'true'">
+  <PropertyGroup Condition="'$(DesktopBundleBuild)' == 'true'">
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
   </PropertyGroup>
 </Project>
