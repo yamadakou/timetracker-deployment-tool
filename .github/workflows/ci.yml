@@ -466,28 +466,100 @@ jobs:
       shell: pwsh
       run: ./.github/scripts/measure-desktop-app.ps1 -Name "Blazor Hybrid (WPF, MSIX)" -AppUserModelId $env:BLAZOR_AUMID -ProcessName ttdeploytool-blazor -Output TestResults/measure-blazor-msix.json
 
-    # リリース（release.yml の desktop ジョブ）と同じ作り方で、配布用のパッケージ（x64・arm64 の .msixbundle）を作って署名し、中身を確かめる
-    # （リリースのときに初めて失敗しないように。docs/design/desktop/desktop-blazor-hybrid.md の 16.29）。署名はこのジョブの一時的な証明書で、
-    # 利用者と同じく、リリースに付ける zip を展開し、中のインストールのスクリプトを Windows PowerShell 5.1 で動かして入れる（上で入れた版からの更新になる）。
-    # マニフェストは後で戻す
-    - name: Build, sign and install the MSIX bundle (same as the release)
+    # リリース（release.yml の desktop ジョブ）と利用者の手順を、ランナーで通して確かめる（docs/design/desktop/desktop-blazor-hybrid.md の 16.29）。
+    # 1) オーナーと同じく scripts/new-desktop-signing-certificate.ps1（Windows PowerShell 5.1）で固定の証明書を作る
+    # 2) リリースと同じく PFX（シークレットの代わり）と時刻印で、x64・arm64 のバンドルと配布用の zip を作る（版 1.0.1）
+    # 3) 証明書・アプリ・Windows App Runtime を外し、初めて入れる PC に近い状態にする
+    # 4) zip を展開し、インストールのスクリプト（Windows PowerShell 5.1）で入れる。証明書は管理者として入れ、依存するパッケージも一緒に入れる
+    # 5) 入れたアプリを起動して、画面と Windows との連携を確かめる
+    - name: Create the signing certificate (same as the owner)
       if: ${{ !cancelled() }}
+      id: signing
       shell: pwsh
       run: |
+        $dir = Join-Path $env:RUNNER_TEMP "signing"
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/new-desktop-signing-certificate.ps1 -OutputDir $dir
+        if ($LASTEXITCODE -ne 0) { throw "証明書を作るスクリプトが失敗しました（終了コード $LASTEXITCODE）。" }
+        foreach ($name in "ttdeploytool-desktop-signing.pfx", "ttdeploytool-desktop-signing.pfx.base64.txt", "ttdeploytool-desktop-signing.password.txt", "ttdeploytool-desktop.cer") {
+          if (-not (Test-Path (Join-Path $dir $name))) { throw "$name がありません。" }
+        }
+        $left = @(Get-ChildItem Cert:\CurrentUser\My | Where-Object FriendlyName -eq "TTDeployTool desktop signing")
+        if ($left.Count -gt 0) { throw "作った証明書が「個人」のストアに残っています。" }
+        "dir=$dir" >> $env:GITHUB_OUTPUT
+
+    - name: Build and sign the MSIX bundle (same as the release)
+      if: ${{ !cancelled() && steps.signing.outcome == 'success' }}
+      shell: pwsh
+      run: |
+        $dir = "${{ steps.signing.outputs.dir }}"
+        $pfx = Get-Content (Join-Path $dir "ttdeploytool-desktop-signing.pfx.base64.txt") -Raw
+        $password = Get-Content (Join-Path $dir "ttdeploytool-desktop-signing.password.txt") -Raw
         try {
-          ./.github/scripts/build-desktop-msix.ps1 -Tag v1.0.1 -OutputDir BundlePackages -CertificateThumbprint ${{ steps.cert.outputs.thumbprint }}
+          ./.github/scripts/build-desktop-msix.ps1 -Tag v1.0.1 -OutputDir BundlePackages `
+            -CertificatePfxBase64 $pfx -CertificatePassword $password -TimestampUrl "http://timestamp.digicert.com"
         } finally {
           git checkout -- src/TTDeployTool.Controller.Desktop.Blazor.Package/Package.appxmanifest
         }
-        # 利用者と同じく、配布用の zip を展開したフォルダーでインストールのスクリプトを動かす（依存するパッケージも一緒に入れる）
+        $published = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path BundlePackages/ttdeploytool-desktop.cer).Path)
+        $owner = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $dir "ttdeploytool-desktop.cer"))
+        if ($published.Thumbprint -ne $owner.Thumbprint) { throw "リリースに付く .cer（$($published.Thumbprint)）が、作った証明書（$($owner.Thumbprint)）と違います。" }
+
+    - name: Remove the app, the certificate and Windows App Runtime (like a new PC)
+      if: ${{ !cancelled() && steps.signing.outcome == 'success' }}
+      shell: pwsh
+      run: |
+        Get-AppxPackage -Name TTDeployTool | Remove-AppxPackage
+        Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq "CN=TTDeployTool" | Remove-Item
+        # Windows App Runtime（フレームワーク）は、ほかに使うアプリが無ければ外せる。外せなければ、入っているまま確かめる（記録に残す）
+        $runtime = @(Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.2*")
+        Write-Host "外す前の Windows App Runtime 2: $(($runtime | ForEach-Object { "$($_.Name) $($_.Version) $($_.Architecture)" }) -join ' / ')"
+        foreach ($package in $runtime) {
+          try { Remove-AppxPackage -Package $package.PackageFullName -ErrorAction Stop; Write-Host "外しました: $($package.PackageFullName)" }
+          catch { Write-Host "外せませんでした（ほかのアプリが使っているなど）: $($package.PackageFullName): $($_.Exception.Message)" }
+        }
+        $left = @(Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.2*")
+        "runtimeRemoved=$($left.Count -eq 0)" | Set-Content TestResults/bundle-runtime-removed.txt
+        Write-Host "外した後の Windows App Runtime 2: $(if ($left.Count -eq 0) { 'なし' } else { ($left | ForEach-Object { $_.PackageFullName }) -join ' / ' })"
+        if (Get-AppxPackage -Name TTDeployTool) { throw "TTDeployTool を外せませんでした。" }
+        if (Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq "CN=TTDeployTool") { throw "証明書を外せませんでした。" }
+
+    - name: Install from the zip with the install script (same as users)
+      if: ${{ !cancelled() && steps.signing.outcome == 'success' }}
+      shell: pwsh
+      run: |
         Expand-Archive BundlePackages/ttdeploytool-desktop-v1.0.1.zip -DestinationPath BundleDist
         Get-ChildItem BundleDist -Recurse -File | ForEach-Object { "{0} ({1} MB)" -f $_.FullName.Substring((Resolve-Path BundleDist).Path.Length + 1), [math]::Round($_.Length / 1MB, 1) }
-        $dist = Get-Item BundleDist
-        powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dist "ttdeploytool-desktop-install.ps1")
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File BundleDist/ttdeploytool-desktop-install.ps1
         if ($LASTEXITCODE -ne 0) { throw "インストールのスクリプトが失敗しました（終了コード $LASTEXITCODE）。" }
+        $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path BundleDist/ttdeploytool-desktop.cer).Path)
+        if (-not (Test-Path "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)")) { throw "証明書が「信頼されたユーザー」に入っていません。" }
         $installed = Get-AppxPackage -Name TTDeployTool
-        Write-Host "入った版: $($installed.Version)（$($installed.Architecture)）"
+        Write-Host "入った版: $($installed.Version)（$($installed.Architecture)）/ 依存: $(($installed.Dependencies | ForEach-Object { "$($_.Name) $($_.Version)" }) -join ', ')"
         if ($installed.Version -ne "1.0.1.0") { throw "入った版が $($installed.Version) です（期待: 1.0.1.0）。" }
+        $runtime = @(Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.2*")
+        if ($runtime.Count -eq 0) { throw "Windows App Runtime 2 が入っていません。" }
+        Write-Host "Windows App Runtime 2: $(($runtime | ForEach-Object { "$($_.Name) $($_.Version)" }) -join ' / ')"
+        "BUNDLE_FAMILY=$($installed.PackageFamilyName)" >> $env:GITHUB_ENV
+
+    - name: Start the installed app and check Windows integration
+      if: ${{ !cancelled() && env.BUNDLE_FAMILY != '' }}
+      shell: pwsh
+      run: |
+        $data = Join-Path $env:LOCALAPPDATA "Packages\$($env:BUNDLE_FAMILY)\LocalState"
+        New-Item -ItemType Directory -Force -Path $data | Out-Null
+        $report = Join-Path $data "check-report.json"
+        Remove-Item $report -ErrorAction SilentlyContinue
+        Set-Content -Path (Join-Path $data "check-request") -Value "check"
+        Start-Process "shell:AppsFolder\$($env:BUNDLE_FAMILY)!App"
+        for ($i = 0; $i -lt 120 -and -not (Test-Path $report); $i++) { Start-Sleep -Seconds 1 }
+        if (-not (Test-Path $report)) { throw "入れたアプリが確認の結果を書きませんでした（起動しなかったおそれ）。" }
+        Start-Sleep -Seconds 2
+        Get-Content $report
+        Copy-Item $report TestResults/integration-bundle.json
+        $result = Get-Content $report -Raw | ConvertFrom-Json
+        if (-not $result.packaged) { throw "パッケージのアプリとして動いていません。" }
+        if (-not $result.shellRendered) { throw "画面が描かれませんでした。" }
+        if ($result.webView2Runtime -notmatch '^\d') { throw "WebView2 のランタイムを読めませんでした: $($result.webView2Runtime)" }
 
     - name: Upload test results
       if: always()
