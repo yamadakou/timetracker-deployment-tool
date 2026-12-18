@@ -663,3 +663,4 @@ Blazor Hybrid 版を採用し、WinUI 3 版のブランチ（`feature/desktop-ap
 - アプリの「Store の更新」の確認（`StoreContext`）は、Store 以外から入れたパッケージでは例外になり、「更新があります」を出さないだけで害は無いため残した。GitHub Release の新しい版を知らせる機能は、必要ならオーナーの判断で足す
 - v1.0.0 の Release には Store 用の `.msixupload` が付いている（この変更の前に作ったため）。DL して入れられる最初の版は、この変更の後のリリース（例: v1.0.1）
 - 最初の CI（a18a348）で、アプリが Windows App Runtime 2・VCLibs（Desktop を含む）のフレームワークのパッケージに依存していることが `check-msix.ps1` の記録で分かった（ランナーには入っていたため、入れるのは成功した）。入っていない PC では `Add-AppxPackage` が失敗するため、.wapproj が出力する Dependencies の x64・arm64 を zip に同梱し、インストールのスクリプトが `-DependencyPath` で一緒に入れるようにした
+- 足した確認の最初の CI（4488bd5）で、リリースの経路（PFX と時刻印）の署名が、SignTool の「No file timestamp algorithm specified」で失敗した（時刻印のハッシュの方式〔/td〕が要る）。`AppxPackageSigningTimestampDigestAlgorithm=SHA256` を足した。リリースでだけ通る経路のため、CI で確かめていなければ、次のリリースで初めて失敗していた。あわせて、Windows App Runtime 2（ランナーには 2.7.2）が「使用中」で外せなかったため、外す前に前の手順で起動したアプリを止めるようにした

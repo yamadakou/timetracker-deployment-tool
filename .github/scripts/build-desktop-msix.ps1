@@ -49,7 +49,8 @@ elseif ($CertificateThumbprint) {
 else {
     throw "署名の証明書がありません。-CertificatePfxBase64（リリースではシークレットの TT_DESKTOP_SIGNING_PFX）か -CertificateThumbprint を渡してください。"
 }
-if ($TimestampUrl) { $signing += "/p:AppxPackageSigningTimestampServerUrl=$TimestampUrl" }
+# 時刻印のハッシュの方式も指定する（無いと SignTool が「No file timestamp algorithm specified」で失敗した。CI の 4488bd5、2026-12-18）
+if ($TimestampUrl) { $signing += "/p:AppxPackageSigningTimestampServerUrl=$TimestampUrl", "/p:AppxPackageSigningTimestampDigestAlgorithm=SHA256" }
 
 try {
     $manifest = "src/TTDeployTool.Controller.Desktop.Blazor.Package/Package.appxmanifest"

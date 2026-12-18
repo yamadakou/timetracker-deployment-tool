@@ -508,6 +508,9 @@ jobs:
       if: ${{ !cancelled() && steps.signing.outcome == 'success' }}
       shell: pwsh
       run: |
+        # 前の手順で起動したアプリが残っていると、Windows App Runtime が「使用中」で外せなかった（CI の 4488bd5）ため、先に止める
+        Get-Process -Name ttdeploytool-blazor -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Seconds 2
         Get-AppxPackage -Name TTDeployTool | Remove-AppxPackage
         Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq "CN=TTDeployTool" | Remove-Item
         # Windows App Runtime（フレームワーク）は、ほかに使うアプリが無ければ外せる。外せなければ、入っているまま確かめる（記録に残す）
