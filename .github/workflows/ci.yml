@@ -468,7 +468,7 @@ jobs:
 
     # リリース（release.yml の desktop ジョブ）と同じ作り方で、配布用のパッケージ（x64・arm64 の .msixbundle）を作って署名し、中身を確かめる
     # （リリースのときに初めて失敗しないように。docs/design/desktop/desktop-blazor-hybrid.md の 16.29）。署名はこのジョブの一時的な証明書で、
-    # 利用者と同じく、リリースに付けるインストールのスクリプトを Windows PowerShell 5.1 で動かして入れる（上で入れた版 1.0.0.0 からの更新になる）。
+    # 利用者と同じく、リリースに付ける zip を展開し、中のインストールのスクリプトを Windows PowerShell 5.1 で動かして入れる（上で入れた版からの更新になる）。
     # マニフェストは後で戻す
     - name: Build, sign and install the MSIX bundle (same as the release)
       if: ${{ !cancelled() }}
@@ -479,12 +479,10 @@ jobs:
         } finally {
           git checkout -- src/TTDeployTool.Controller.Desktop.Blazor.Package/Package.appxmanifest
         }
-        $dist = New-Item -ItemType Directory -Force -Path BundleDist
-        $bundle = Get-ChildItem BundlePackages -Recurse -Filter *.msixbundle | Where-Object { $_.FullName -notmatch '\\Dependencies\\' } | Select-Object -First 1
-        Write-Host "Bundle: $($bundle.FullName) ($([math]::Round($bundle.Length / 1MB, 1)) MB)"
-        Copy-Item $bundle.FullName (Join-Path $dist "ttdeploytool-desktop-v1.0.1.msixbundle")
-        Copy-Item BundlePackages/ttdeploytool-desktop.cer $dist
-        Copy-Item scripts/install-desktop.ps1 (Join-Path $dist "ttdeploytool-desktop-install.ps1")
+        # 利用者と同じく、配布用の zip を展開したフォルダーでインストールのスクリプトを動かす（依存するパッケージも一緒に入れる）
+        Expand-Archive BundlePackages/ttdeploytool-desktop-v1.0.1.zip -DestinationPath BundleDist
+        Get-ChildItem BundleDist -Recurse -File | ForEach-Object { "{0} ({1} MB)" -f $_.FullName.Substring((Resolve-Path BundleDist).Path.Length + 1), [math]::Round($_.Length / 1MB, 1) }
+        $dist = Get-Item BundleDist
         powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dist "ttdeploytool-desktop-install.ps1")
         if ($LASTEXITCODE -ne 0) { throw "インストールのスクリプトが失敗しました（終了コード $LASTEXITCODE）。" }
         $installed = Get-AppxPackage -Name TTDeployTool

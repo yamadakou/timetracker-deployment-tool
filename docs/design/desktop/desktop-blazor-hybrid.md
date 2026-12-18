@@ -651,14 +651,15 @@ Blazor Hybrid 版を採用し、WinUI 3 版のブランチ（`feature/desktop-ap
 
 | 項目 | 内容 |
 |---|---|
-| 配布物 | リリースに `ttdeploytool-desktop-vX.Y.Z.msixbundle`（x64・arm64。.wapproj の SideloadOnly のバンドル）・`ttdeploytool-desktop.cer`（署名の証明書の公開鍵。どの版でも同じ）・`ttdeploytool-desktop-install.ps1`（`scripts/install-desktop.ps1`）を載せる |
+| 配布物 | リリースに `ttdeploytool-desktop-vX.Y.Z.zip` と `ttdeploytool-desktop.cer`（署名の証明書の公開鍵。どの版でも同じ）を載せる。zip には `ttdeploytool-desktop-vX.Y.Z.msixbundle`（x64・arm64。.wapproj の SideloadOnly のバンドル）・`.cer`・`ttdeploytool-desktop-install.ps1`（`scripts/install-desktop.ps1`）・`Dependencies\x64`・`Dependencies\arm64`（依存するフレームワークのパッケージ）が入る |
 | 署名 | サブジェクトがパッケージの発行元と同じ `CN=TTDeployTool` の、固定の自己署名の証明書（コード署名用、RSA 3072、10 年）。オーナーが `scripts/new-desktop-signing-certificate.ps1` で作り、リポジトリのシークレット `TT_DESKTOP_SIGNING_PFX`（PFX の Base64）・`TT_DESKTOP_SIGNING_PASSWORD` に登録する。証明書の期限の後も入れられるよう、署名に時刻印（`http://timestamp.digicert.com`）を付ける。シークレットが無ければ、リリースは最初の手順で止まる（CLI・MCP だけの Release を作らない） |
-| 利用者の手順 | 3 つを同じフォルダーに置き、`powershell -ExecutionPolicy Bypass -File .\ttdeploytool-desktop-install.ps1`。証明書が「信頼されたユーザー」（ローカル コンピューター）に無ければ、そのときだけ管理者の確認を出して入れ、`Add-AppxPackage` で入れる（前の版があれば更新）。Windows PowerShell 5.1 でも動くよう、UTF-8 の BOM 付き・PowerShell 7 の構文なし。手順書は `docs/DESKTOP_INSTALL.md` |
-| 作り方 | `.github/scripts/build-desktop-msix.ps1`（`build-desktop-store.ps1` から改めた）: 版を X.Y.Z.0 に → マニフェストの発行元と証明書のサブジェクトが同じかを確かめる → subst の短いドライブ名で .wapproj（SideloadOnly・AppxBundle=Always・x64|arm64）→ `check-msix.ps1`（.msixbundle の署名〔AppxSignature.p7x〕・版・発行元・対象 OS・機能・アーキテクチャ。依存するフレームワークのパッケージは記録に出す）→ 公開鍵（.cer）を書き出す。`Directory.Build.props` のプロパティは `DesktopBundleBuild` に改めた |
-| CI | `blazor-prototype-windows` の「Build, sign and install the MSIX bundle」: ジョブの一時的な証明書で v1.0.1 のバンドルを作り、利用者と同じインストールのスクリプトを Windows PowerShell 5.1 で動かして入れ、版 1.0.1.0 が入ったことを確かめる（先に入れた 1.0.0.0 からの更新） |
-| テスト | `tests/scripts/CheckMsix.Tests.ps1`（10 件）を .msixbundle に合わせて書き直し、`tests/scripts/DesktopScripts.Tests.ps1`（9 件: 構文・BOM・インストールのスクリプトの流れ〔証明書あり・なし・断られた・ファイルなし・更新と評価版の案内〕）を足した。スクリプトのテストは計 72 件 |
+| 利用者の手順 | zip を展開し、`powershell -ExecutionPolicy Bypass -File .\ttdeploytool-desktop-install.ps1`。証明書が「信頼されたユーザー」（ローカル コンピューター）に無ければ、そのときだけ管理者の確認を出して入れ、`Add-AppxPackage -DependencyPath`（この PC のアーキテクチャの依存するパッケージ）で入れる（前の版があれば更新）。Windows PowerShell 5.1 でも動くよう、UTF-8 の BOM 付き・PowerShell 7 の構文なし。手順書は `docs/DESKTOP_INSTALL.md` |
+| 作り方 | `.github/scripts/build-desktop-msix.ps1`（`build-desktop-store.ps1` から改めた）: 版を X.Y.Z.0 に → マニフェストの発行元と証明書のサブジェクトが同じかを確かめる → subst の短いドライブ名で .wapproj（SideloadOnly・AppxBundle=Always・x64|arm64）→ `check-msix.ps1`（.msixbundle の署名〔AppxSignature.p7x〕・版・発行元・対象 OS・機能・アーキテクチャ。依存するフレームワークのパッケージは記録に出す）→ 公開鍵（.cer）と配布用の zip を書き出す。`Directory.Build.props` のプロパティは `DesktopBundleBuild` に改めた |
+| CI | `blazor-prototype-windows` の「Build, sign and install the MSIX bundle」: ジョブの一時的な証明書で v1.0.1 のバンドルと zip を作り、利用者と同じく zip を展開して、中のインストールのスクリプトを Windows PowerShell 5.1 で動かして入れ、版 1.0.1.0 が入ったことを確かめる（先に入れた版からの更新） |
+| テスト | `tests/scripts/CheckMsix.Tests.ps1`（10 件）を .msixbundle に合わせて書き直し、`tests/scripts/DesktopScripts.Tests.ps1`（11 件: 構文・BOM・インストールのスクリプトの流れ〔証明書あり・なし・断られた・ファイルなし・依存するパッケージ〔x64・arm64・無い場合〕・更新と評価版の案内〕）を足した。スクリプトのテストは計 74 件 |
 | ID と変数 | パッケージの ID は `TTDeployTool` / `CN=TTDeployTool` のまま（発行元のハッシュも同じため、CI の成果物から入れたものとデータのフォルダーが同じ）。リポジトリの変数 `TT_DESKTOP_IDENTITY_NAME`・`TT_DESKTOP_PUBLISHER`・`TT_DESKTOP_PUBLISHER_DISPLAY_NAME` は使わない。`TT_DESKTOP_CLIENT_ID` は使う（未設定なら既定のクライアント） |
 | 文書 | `docs/DESKTOP_INSTALL.md`（新規）、README のデスクトップアプリの節、`desktop-app-store.md`・`desktop-app.md` の 8 章に、Store をやめた注記 |
 
 - アプリの「Store の更新」の確認（`StoreContext`）は、Store 以外から入れたパッケージでは例外になり、「更新があります」を出さないだけで害は無いため残した。GitHub Release の新しい版を知らせる機能は、必要ならオーナーの判断で足す
 - v1.0.0 の Release には Store 用の `.msixupload` が付いている（この変更の前に作ったため）。DL して入れられる最初の版は、この変更の後のリリース（例: v1.0.1）
+- 最初の CI（a18a348）で、アプリが Windows App Runtime 2・VCLibs（Desktop を含む）のフレームワークのパッケージに依存していることが `check-msix.ps1` の記録で分かった（ランナーには入っていたため、入れるのは成功した）。入っていない PC では `Add-AppxPackage` が失敗するため、.wapproj が出力する Dependencies の x64・arm64 を zip に同梱し、インストールのスクリプトが `-DependencyPath` で一緒に入れるようにした

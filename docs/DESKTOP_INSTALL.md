@@ -13,11 +13,12 @@ TTDeployTool のデスクトップアプリ（Windows）は、GitHub の [Releas
 
 ## 2. インストール
 
-1. [Releases](https://github.com/yamadakou/timetracker-deployment-tool/releases) の最新の版から、次の 3 つを DL して、同じフォルダー（例: `ダウンロード`）に置きます。
+1. [Releases](https://github.com/yamadakou/timetracker-deployment-tool/releases) の最新の版から `ttdeploytool-desktop-vX.Y.Z.zip` を DL し、右クリック →「すべて展開」で展開します。中身は次のとおりです。
    - `ttdeploytool-desktop-vX.Y.Z.msixbundle`（アプリ。x64・arm64 の両方が入っています）
    - `ttdeploytool-desktop.cer`（署名の証明書の公開鍵）
    - `ttdeploytool-desktop-install.ps1`（インストールのスクリプト）
-2. そのフォルダーで PowerShell を開き（エクスプローラーのアドレス欄に `powershell` と入れて Enter）、次を実行します。
+   - `Dependencies\x64`・`Dependencies\arm64`（アプリが使う Windows App Runtime と VCLibs。PC に入っていなければ、スクリプトがアプリと一緒に入れます）
+2. 展開したフォルダーで PowerShell を開き（エクスプローラーのアドレス欄に `powershell` と入れて Enter）、次を実行します。
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\ttdeploytool-desktop-install.ps1
    ```
@@ -26,14 +27,18 @@ TTDeployTool のデスクトップアプリ（Windows）は、GitHub の [Releas
 
 スクリプトを使わずに入れる場合は、次のとおりです。
 1. `ttdeploytool-desktop.cer` を右クリック →「証明書のインストール」→ 保存場所に「**ローカル コンピューター**」→「証明書をすべて次のストアに配置する」で「**信頼されたユーザー**」を選んで完了します（管理者の確認が出ます）。
-2. `ttdeploytool-desktop-vX.Y.Z.msixbundle` をダブルクリックし、「インストール」を押します（PowerShell なら `Add-AppxPackage -Path .\ttdeploytool-desktop-vX.Y.Z.msixbundle`）。
+2. PowerShell で、依存するパッケージと一緒にアプリを入れます（arm64 の PC では `x64` を `arm64` に）。
+   ```powershell
+   Add-AppxPackage -Path .\ttdeploytool-desktop-vX.Y.Z.msixbundle -DependencyPath (Get-ChildItem .\Dependencies\x64).FullName
+   ```
+   `.msixbundle` をダブルクリックして「インストール」でも入れられますが、Windows App Runtime が PC に無い場合は、Microsoft Store から取ってくるか失敗します（Store が使えない PC では失敗します）。
 
 > [!NOTE]
 > 証明書は「信頼されたユーザー」だけに入れてください。「信頼されたルート証明機関」に入れる必要はありません。証明書の拇印は、Releases の各版で同じです（作り直した場合は、リリースノートでお知らせします）。
 
 ## 3. 更新
 
-新しい版の `ttdeploytool-desktop-vX.Y.Z.msixbundle` と `ttdeploytool-desktop-install.ps1` を DL して、2 と同じように実行します（または `.msixbundle` をダブルクリック）。証明書はすでに入っているので、管理者の確認は出ません。設定・テンプレート・ジョブの記録・予定はそのまま残ります。アプリが動いている場合は、終了してから更新してください（通知領域のアイコンを右クリック →「終了」）。
+新しい版の `ttdeploytool-desktop-vX.Y.Z.zip` を DL して展開し、2 と同じようにスクリプトを実行します。証明書はすでに入っているので、管理者の確認は出ません。設定・テンプレート・ジョブの記録・予定はそのまま残ります。アプリが動いている場合は、終了してから更新してください（通知領域のアイコンを右クリック →「終了」）。
 
 ## 4. 署名の証明書の準備（リポジトリの管理者。最初に 1 回だけ）
 

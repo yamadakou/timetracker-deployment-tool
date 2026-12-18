@@ -99,7 +99,7 @@ jobs:
         docker push $image:latest
 
   # デスクトップアプリ（Blazor Hybrid の WPF のホスト）の配布用のパッケージ（x64・arm64 の .msixbundle）を、固定の自己署名の証明書で署名して Release に載せる。
-  # 利用者は、Release から .msixbundle・証明書の公開鍵（.cer）・インストールのスクリプトを DL して入れる（docs/DESKTOP_INSTALL.md）。
+  # 利用者は、Release から zip（.msixbundle・証明書の公開鍵・インストールのスクリプト・依存するパッケージ）を DL し、展開してスクリプトで入れる（docs/DESKTOP_INSTALL.md）。
   # Microsoft Store への提出は、オーナーの判断でやめた（docs/design/desktop/desktop-blazor-hybrid.md の 16.29。2026-12-18）
   desktop:
     # テスト（release ジョブ）が成功し、Release ができてから載せる
@@ -136,15 +136,12 @@ jobs:
         ./.github/scripts/build-desktop-msix.ps1 -Tag $env:RELEASE_TAG -OutputDir AppPackages -ClientId "${{ vars.TT_DESKTOP_CLIENT_ID }}" `
           -CertificatePfxBase64 $env:TT_DESKTOP_SIGNING_PFX -CertificatePassword $env:TT_DESKTOP_SIGNING_PASSWORD -TimestampUrl "http://timestamp.digicert.com"
 
-    # アプリ（.msixbundle）と、署名の証明書の公開鍵（.cer。どの版でも同じ）と、インストールのスクリプトを載せる
+    # 利用者が DL する zip（アプリ・証明書の公開鍵・インストールのスクリプト・依存するフレームワークのパッケージ）と、
+    # 確かめる用に署名の証明書の公開鍵（.cer。どの版でも同じ）を載せる
     - name: Upload to GitHub Release
       shell: pwsh
       run: |
-        $bundle = Get-ChildItem AppPackages -Recurse -Filter *.msixbundle | Where-Object { $_.FullName -notmatch '\\Dependencies\\' } | Select-Object -First 1
-        $name = "ttdeploytool-desktop-$($env:RELEASE_TAG).msixbundle"
-        Copy-Item $bundle.FullName $name
         Copy-Item AppPackages/ttdeploytool-desktop.cer ttdeploytool-desktop.cer
-        Copy-Item scripts/install-desktop.ps1 ttdeploytool-desktop-install.ps1
-        gh release upload $env:RELEASE_TAG $name ttdeploytool-desktop.cer ttdeploytool-desktop-install.ps1
+        gh release upload $env:RELEASE_TAG "AppPackages/ttdeploytool-desktop-$($env:RELEASE_TAG).zip" ttdeploytool-desktop.cer
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

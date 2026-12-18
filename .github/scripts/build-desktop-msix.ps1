@@ -11,6 +11,7 @@
      （パスの長さの上限を避けるため、subst の短いドライブ名で）
   4. バンドルの署名と中のマニフェストを確かめる（check-msix.ps1）
   5. 署名の証明書の公開鍵（.cer）を OutputDir に書く（利用者が「信頼されたユーザー」に入れる。秘密鍵は書かない）
+  6. 利用者が DL する zip（ttdeploytool-desktop-<タグ>.zip。アプリ・公開鍵・インストールのスクリプト・依存するフレームワークのパッケージ）を OutputDir に書く
   署名の証明書は、リリースではリポジトリのシークレットの PFX（-CertificatePfxBase64・-CertificatePassword）、
   CI ではジョブの中で作った一時的な証明書（-CertificateThumbprint。CurrentUser\My）を使う。
   マニフェストは書き換えたままにする（CI では、後の手順のために呼び出し側で戻す）。
@@ -88,6 +89,29 @@ try {
     $cer = Join-Path $OutputDir "ttdeploytool-desktop.cer"
     [IO.File]::WriteAllBytes($cer, $certificate.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert))
     Write-Host "署名の証明書（公開鍵）: $cer（$($certificate.Subject)、拇印 $($certificate.Thumbprint)、期限 $($certificate.NotAfter.ToString('yyyy-MM-dd'))）"
+
+    # 利用者が DL する zip（アプリ・証明書の公開鍵・インストールのスクリプト・依存するフレームワークのパッケージ）。
+    # アプリは Windows App Runtime と VCLibs のフレームワークのパッケージに依存し、入っていない PC では Add-AppxPackage が失敗するため、
+    # .wapproj が出力する Dependencies の x64 と arm64 を同梱し、インストールのスクリプトが一緒に入れる（CI の a18a348 で依存に気付いた）
+    $bundle = Get-ChildItem $OutputDir -Recurse -Filter *.msixbundle | Where-Object { $_.FullName -notmatch '[\\/]Dependencies[\\/]' } | Select-Object -First 1
+    $staging = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $staging | Out-Null
+    Copy-Item $bundle.FullName (Join-Path $staging "ttdeploytool-desktop-$Tag.msixbundle")
+    Copy-Item $cer $staging
+    Copy-Item "$PSScriptRoot/../../scripts/install-desktop.ps1" (Join-Path $staging "ttdeploytool-desktop-install.ps1")
+    $dependencies = Join-Path $bundle.Directory.FullName "Dependencies"
+    foreach ($arch in "x64", "arm64") {
+        # フォルダー名の大文字・小文字は揃っていない（ARM64 と arm64）。Windows では同じフォルダー
+        $files = @(Get-ChildItem $dependencies -Directory | Where-Object { $_.Name -eq $arch } | ForEach-Object { Get-ChildItem $_.FullName -File })
+        if ($files.Count -eq 0) { throw "依存するフレームワークのパッケージ（$dependencies\$arch）がありません。" }
+        $target = New-Item -ItemType Directory -Force -Path (Join-Path $staging "Dependencies" $arch)
+        $files | Copy-Item -Destination $target
+        Write-Host "依存するパッケージ（$arch）: $(($files | ForEach-Object Name) -join ', ')"
+    }
+    $zip = Join-Path $OutputDir "ttdeploytool-desktop-$Tag.zip"
+    Compress-Archive -Path (Join-Path $staging "*") -DestinationPath $zip -Force
+    Remove-Item -Recurse -Force $staging
+    Write-Host "配布用の zip: $zip（$([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB）"
 }
 finally {
     if ($pfx) { Remove-Item $pfx -Force -ErrorAction SilentlyContinue }

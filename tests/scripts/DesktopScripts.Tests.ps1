@@ -14,7 +14,7 @@ BeforeAll {
 
     # Linux には無い Windows のコマンドを、差し替えられるように用意する
     foreach ($name in "Get-AppxPackage", "Add-AppxPackage") {
-        if (-not (Get-Command $name -ErrorAction SilentlyContinue)) { Set-Item "function:global:$name" { param([string] $Name, [string] $Path) } }
+        if (-not (Get-Command $name -ErrorAction SilentlyContinue)) { Set-Item "function:global:$name" { param([string] $Name, [string] $Path, [string[]] $DependencyPath) } }
     }
 
     # 自己署名の証明書の公開鍵（.cer）を書く
@@ -57,6 +57,9 @@ Describe "install-desktop.ps1" {
         $script:Script = Join-Path $script:Work "ttdeploytool-desktop-install.ps1"
         $script:Thumbprint = New-Cer (Join-Path $script:Work "ttdeploytool-desktop.cer")
         foreach ($v in "1.0.2", "1.0.10", "1.0.9") { Set-Content (Join-Path $script:Work "ttdeploytool-desktop-v$v.msixbundle") "x" }
+        $script:Architecture = $env:PROCESSOR_ARCHITECTURE
+        $script:Architecture6432 = $env:PROCESSOR_ARCHITEW6432
+        $env:PROCESSOR_ARCHITEW6432 = $null
         # 証明書が入っているか（差し替えたコマンドの中から読み書きするため、スコープによらない環境変数に持つ）
         $env:TT_TEST_TRUSTED = ""
         # 証明書のストアだけ差し替え、ファイルは本物の Test-Path で確かめる
@@ -70,6 +73,8 @@ Describe "install-desktop.ps1" {
     AfterEach {
         Remove-Item -Recurse -Force $script:Work
         Remove-Item Env:TT_TEST_TRUSTED -ErrorAction SilentlyContinue
+        $env:PROCESSOR_ARCHITECTURE = $script:Architecture
+        $env:PROCESSOR_ARCHITEW6432 = $script:Architecture6432
     }
 
     It "証明書が入っていれば管理者の確認を出さず、版の大きいバンドルを入れる" {
@@ -86,6 +91,30 @@ Describe "install-desktop.ps1" {
         Should -Invoke Add-AppxPackage -Times 1
     }
 
+    It "zip の Dependencies があれば、この PC のアーキテクチャの依存するパッケージを一緒に入れる" {
+        $env:TT_TEST_TRUSTED = "1"
+        foreach ($f in "x64/Microsoft.WindowsAppRuntime.2.msix", "x64/Microsoft.VCLibs.x64.14.00.appx", "x64/readme.txt", "arm64/Microsoft.WindowsAppRuntime.2.msix") {
+            $path = Join-Path $script:Work "Dependencies/$f"
+            New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+            Set-Content $path "x"
+        }
+        $env:PROCESSOR_ARCHITECTURE = "AMD64"
+        & $script:Script *> $null
+        Should -Invoke Add-AppxPackage -Times 1 -ParameterFilter {
+            $DependencyPath.Count -eq 2 -and ($DependencyPath | Where-Object { $_ -like "*x64*" }).Count -eq 2 }
+        $env:PROCESSOR_ARCHITECTURE = "ARM64"
+        & $script:Script *> $null
+        Should -Invoke Add-AppxPackage -Times 1 -ParameterFilter {
+            $DependencyPath.Count -eq 1 -and $DependencyPath[0] -like "*arm64*Microsoft.WindowsAppRuntime.2.msix" }
+    }
+
+    It "Dependencies が無ければ、依存するパッケージなしで入れて、失敗しうることを伝える" {
+        $env:TT_TEST_TRUSTED = "1"
+        $output = & $script:Script 6>&1 | Out-String
+        $output | Should -Match "依存するパッケージ（Dependencies.x64）がありません"
+        Should -Invoke Add-AppxPackage -Times 1 -ParameterFilter { -not $DependencyPath }
+    }
+
     It "管理者の確認で断られれば、アプリを入れずに止まる" {
         Mock Start-Process { }
         { & $script:Script *> $null } | Should -Throw "*署名の証明書を入れられませんでした*"
@@ -99,7 +128,7 @@ Describe "install-desktop.ps1" {
 
     It "証明書のファイルが無ければ止まる" {
         Remove-Item (Join-Path $script:Work "ttdeploytool-desktop.cer")
-        { & $script:Script *> $null } | Should -Throw "*ttdeploytool-desktop.cer を DL して*"
+        { & $script:Script *> $null } | Should -Throw "*zip を展開したフォルダーで実行してください*"
     }
 
     It "前の版があれば更新したと伝え、評価版があれば外し方を伝える" {
