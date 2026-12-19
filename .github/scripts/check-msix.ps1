@@ -9,7 +9,7 @@
   - 発行元が ExpectedPublisher と同じ（署名の証明書のサブジェクトと一致しないと、Windows が入れない）
   - 対象 OS が Windows.Desktop の 10.0.17763.0（Windows 10 1809）以降
   - 機能が internetClient と runFullTrust だけ
-  - x64 と arm64 の両方がある（言語のリソースのパッケージは、版と発行元だけ確かめる）
+  - x64 と arm64 の両方があり、リソースのパッケージ（language-ja など）が無い
   リリースする前に、パッケージの設定の誤りを見つけるため。
 
 .EXAMPLE
@@ -47,10 +47,10 @@ foreach ($package in $packages) {
     $identity = $manifest.Package.Identity
     if ($identity.Version -ne $ExpectedVersion) { throw "$($package.Name): 版が $($identity.Version) です（期待: $ExpectedVersion）。" }
     if ($identity.Publisher -ne $ExpectedPublisher) { throw "$($package.Name): 発行元が $($identity.Publisher) です（期待: $ExpectedPublisher）。" }
-    # 言語のリソースのパッケージ（language-ja など。ResourceId がある）は、機能・対象 OS・アーキテクチャを持たないため、版と発行元だけ確かめる（2026-12-17）
+    # 言語などのリソースのパッケージ（ResourceId がある）は作らない。日本語の Windows で、language-ja の resources.pri の結合に失敗して
+    # 入れられなかった（0x80073CF6。オーナーの実機、v1.0.1-verify.1）ため、.wapproj で分けないようにした（AppxBundleAutoResourcePackageQualifiers）
     if ($identity.GetAttribute("ResourceId")) {
-        Write-Host "$($package.Name): $($identity.Name) $($identity.Version) リソース（$($identity.GetAttribute("ResourceId"))）"
-        continue
+        throw "$($package.Name): リソースのパッケージ（$($identity.GetAttribute("ResourceId"))）があります。言語でリソースを分けると、日本語の Windows で入れられません。"
     }
     $family = $manifest.Package.Dependencies.TargetDeviceFamily
     if ($family.Name -ne "Windows.Desktop" -or [version] $family.MinVersion -lt [version] "10.0.17763.0") {

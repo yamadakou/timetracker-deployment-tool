@@ -36,6 +36,10 @@
     <TargetPlatformVersion>10.0.26100.0</TargetPlatformVersion>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <DefaultLanguage>ja-JP</DefaultLanguage>
+    <!-- バンドルで言語のリソースを別のパッケージ（language-ja）に分けない。分けると、日本語の Windows では言語のパッケージの resources.pri を
+         本体と結合するところで 0x80073CF6（0x80070490）になり、入れられなかった（英語のランナーでは言語のパッケージが使われず通った。
+         オーナーの実機、v1.0.1-verify.1、2026-12-19）。既定は Language|Scale|DXFeatureLevel -->
+    <AppxBundleAutoResourcePackageQualifiers>DXFeatureLevel</AppxBundleAutoResourcePackageQualifiers>
     <AppxPackageSigningEnabled>false</AppxPackageSigningEnabled>
     <EntryPointProjectUniqueName>..\TTDeployTool.Controller.Desktop.Blazor.Wpf\TTDeployTool.Controller.Desktop.Blazor.Wpf.csproj</EntryPointProjectUniqueName>
   </PropertyGroup>
