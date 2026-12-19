@@ -126,6 +126,44 @@ Describe "install-desktop.ps1" {
             $DependencyPath.Count -eq 1 -and $DependencyPath[0] -like "*arm64*Microsoft.WindowsAppRuntime.2.msix" }
     }
 
+    It "同じか新しい版が入っている依存するパッケージは渡さず、入っていないか古いものだけを渡す（使用中のフレームワークを入れ直さない）" {
+        $env:TT_TEST_TRUSTED = "1"
+        $env:PROCESSOR_ARCHITECTURE = "AMD64"
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $deps = Join-Path $script:Work "Dependencies/x64"
+        New-Item -ItemType Directory -Force -Path $deps | Out-Null
+        foreach ($p in @(@("Microsoft.VCLibs.140.00", "14.0.33519.0"), @("Microsoft.VCLibs.140.00.UWPDesktop", "14.0.33728.0"), @("Microsoft.WindowsAppRuntime.2", "2.5.1.0"))) {
+            $zip = [System.IO.Compression.ZipFile]::Open((Join-Path $deps "$($p[0]).appx"), "Create")
+            $writer = New-Object System.IO.StreamWriter -ArgumentList $zip.CreateEntry("AppxManifest.xml").Open()
+            $writer.Write("<Package xmlns=""http://schemas.microsoft.com/appx/manifest/foundation/windows10""><Identity Name=""$($p[0])"" Version=""$($p[1])"" ProcessorArchitecture=""x64"" Publisher=""CN=Microsoft"" /></Package>")
+            $writer.Dispose(); $zip.Dispose()
+        }
+        # VCLibs は同じ版、Windows App Runtime は新しい版が入っている。UWPDesktop は古い版（と x86 の新しい版）だけ
+        Mock Get-AppxPackage { [pscustomobject] @{ Version = "14.0.33519.0"; Architecture = "X64" } } -ParameterFilter { $Name -eq "Microsoft.VCLibs.140.00" }
+        Mock Get-AppxPackage { @([pscustomobject] @{ Version = "14.0.30000.0"; Architecture = "X64" }, [pscustomobject] @{ Version = "14.0.40000.0"; Architecture = "X86" }) } -ParameterFilter { $Name -eq "Microsoft.VCLibs.140.00.UWPDesktop" }
+        Mock Get-AppxPackage { [pscustomobject] @{ Version = "2.7.2.0"; Architecture = "X64" } } -ParameterFilter { $Name -eq "Microsoft.WindowsAppRuntime.2" }
+        $output = & $script:Script 6>&1 | Out-String
+        $output | Should -Match "Microsoft.VCLibs.140.00 14.0.33519.0（x64）は、14.0.33519.0 が入っているため入れません"
+        $output | Should -Match "Microsoft.WindowsAppRuntime.2 2.5.1.0（x64）は、2.7.2.0 が入っているため入れません"
+        Should -Invoke Add-AppxPackage -Times 1 -ParameterFilter { $DependencyPath.Count -eq 1 -and $DependencyPath[0] -like "*Microsoft.VCLibs.140.00.UWPDesktop.appx" }
+    }
+
+    It "依存するパッケージがすべて入っていれば、依存するパッケージなしで入れる" {
+        $env:TT_TEST_TRUSTED = "1"
+        $env:PROCESSOR_ARCHITECTURE = "AMD64"
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $deps = Join-Path $script:Work "Dependencies/x64"
+        New-Item -ItemType Directory -Force -Path $deps | Out-Null
+        $zip = [System.IO.Compression.ZipFile]::Open((Join-Path $deps "Microsoft.WindowsAppRuntime.2.msix"), "Create")
+        $writer = New-Object System.IO.StreamWriter -ArgumentList $zip.CreateEntry("AppxManifest.xml").Open()
+        $writer.Write("<Package xmlns=""http://schemas.microsoft.com/appx/manifest/foundation/windows10""><Identity Name=""Microsoft.WindowsAppRuntime.2"" Version=""2.5.1.0"" ProcessorArchitecture=""x64"" Publisher=""CN=Microsoft"" /></Package>")
+        $writer.Dispose(); $zip.Dispose()
+        Mock Get-AppxPackage { [pscustomobject] @{ Version = "2.5.1.0"; Architecture = "X64" } } -ParameterFilter { $Name -eq "Microsoft.WindowsAppRuntime.2" }
+        $output = & $script:Script 6>&1 | Out-String
+        $output | Should -Not -Match "Dependencies.x64）がありません"
+        Should -Invoke Add-AppxPackage -Times 1 -ParameterFilter { -not $DependencyPath }
+    }
+
     It "Dependencies が無ければ、依存するパッケージなしで入れて、失敗しうることを伝える" {
         $env:TT_TEST_TRUSTED = "1"
         # arm64 の Windows で流しても、x64 として確かめる（PR #53 のレビュー）
