@@ -468,7 +468,7 @@ jobs:
 
     # リリース（release.yml の desktop ジョブ）と利用者の手順を、ランナーで通して確かめる（docs/design/desktop/desktop-blazor-hybrid.md の 16.29）。
     # 1) オーナーと同じく scripts/new-desktop-signing-certificate.ps1（Windows PowerShell 5.1）で固定の証明書を作る
-    # 2) リリースと同じく PFX（シークレットの代わり）と時刻印で、x64・arm64 のバンドルと配布用の zip を作る（版 1.0.1）
+    # 2) リリースと同じく PFX（シークレットの代わり）と時刻印で、x64・arm64 のバンドルと配布用の zip を作る（版 1.0.1、検証の番号 3 で、パッケージの版は 1.0.1.3）
     # 3) 証明書・アプリ・Windows App Runtime を外し、初めて入れる PC に近い状態にする
     # 4) zip を展開し、インストールのスクリプト（Windows PowerShell 5.1）で入れる。証明書は管理者として入れ、依存するパッケージも一緒に入れる
     # 5) 入れたアプリを起動して、画面と Windows との連携を確かめる
@@ -495,7 +495,7 @@ jobs:
         $pfx = Get-Content (Join-Path $dir "ttdeploytool-desktop-signing.pfx.base64.txt") -Raw
         $password = Get-Content (Join-Path $dir "ttdeploytool-desktop-signing.password.txt") -Raw
         try {
-          ./.github/scripts/build-desktop-msix.ps1 -Tag v1.0.1 -OutputDir BundlePackages `
+          ./.github/scripts/build-desktop-msix.ps1 -Tag v1.0.1 -Revision 3 -OutputDir BundlePackages `
             -CertificatePfxBase64 $pfx -CertificatePassword $password -TimestampUrl "http://timestamp.digicert.com"
         } finally {
           git checkout -- src/TTDeployTool.Controller.Desktop.Blazor.Package/Package.appxmanifest
@@ -508,7 +508,7 @@ jobs:
     - name: Install the zip like a new PC and start the app (same as the release)
       if: ${{ !cancelled() && steps.signing.outcome == 'success' }}
       shell: pwsh
-      run: ./.github/scripts/verify-desktop-install.ps1 -Zip BundlePackages/ttdeploytool-desktop-v1.0.1.zip -ExpectedVersion 1.0.1.0 -ResultsDir TestResults
+      run: ./.github/scripts/verify-desktop-install.ps1 -Zip BundlePackages/ttdeploytool-desktop-v1.0.1.zip -ExpectedVersion 1.0.1.3 -ResultsDir TestResults
 
     - name: Upload test results
       if: always()

@@ -9,7 +9,7 @@ name: Release Build
 #   その digest を成果物（release-image）に残す（公開のときに、同じ digest のイメージに版と latest の名前を付け足す）
 # 同じ名前のブランチがあってもタグを取るよう、チェックアウトは refs/tags/ を付けて指定する（PR #53 のレビュー）。
 # 公開のときに作り直さずに載せ替えるため、成果物の版は検証のタグ（vX.Y.Z-verify.N）ではなく version（X.Y.Z）にする
-# （デスクトップアプリのパッケージの版は数字 4 つの X.Y.Z.0 で、検証と正式版で同じになるため、作り直すと同じ版で中身の違うパッケージになる）
+# （デスクトップアプリのパッケージの版は X.Y.Z.<検証の番号> で、公開は検証のパッケージをそのまま載せるため、作り直すと同じ版で中身の違うパッケージになる）
 on:
   workflow_call:
     inputs:
@@ -25,6 +25,11 @@ on:
         description: "GHCR に push するイメージの名前（タグ。例: 1.0.1-verify.1。正式の版 X.Y.Z は付けない）"
         required: true
         type: string
+      revision:
+        description: "デスクトップアプリのパッケージの版の 4 つ目（検証の番号 N。タグの手での push は 0）"
+        required: false
+        type: number
+        default: 0
 
 permissions:
   contents: read
@@ -73,6 +78,7 @@ jobs:
     runs-on: windows-latest
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      PACKAGE_REVISION: ${{ inputs.revision }}
 
     steps:
     - name: Check the desktop signing certificate
@@ -97,7 +103,7 @@ jobs:
     - name: Setup MSBuild
       uses: microsoft/setup-msbuild@v2
 
-    # 版は X.Y.Z.0。クライアント ID（リポジトリの変数 TT_DESKTOP_CLIENT_ID）は、未設定なら既定のクライアントでサインインする。
+    # 版は X.Y.Z.<検証の番号>（同じ版の検証をやり直すと 4 つ目が上がり、前の検証を入れた PC も更新できる）。クライアント ID（リポジトリの変数 TT_DESKTOP_CLIENT_ID）は、未設定なら既定のクライアントでサインインする。
     # 証明書の期限が切れた後も入れられるよう、署名に時刻印を付ける
     - name: Build and sign the MSIX bundle
       shell: pwsh
@@ -105,13 +111,13 @@ jobs:
         TT_DESKTOP_SIGNING_PFX: ${{ secrets.TT_DESKTOP_SIGNING_PFX }}
         TT_DESKTOP_SIGNING_PASSWORD: ${{ secrets.TT_DESKTOP_SIGNING_PASSWORD }}
       run: |
-        ./.github/scripts/build-desktop-msix.ps1 -Tag "v$($env:RELEASE_VERSION)" -OutputDir AppPackages -ClientId "${{ vars.TT_DESKTOP_CLIENT_ID }}" `
+        ./.github/scripts/build-desktop-msix.ps1 -Tag "v$($env:RELEASE_VERSION)" -Revision $env:PACKAGE_REVISION -OutputDir AppPackages -ClientId "${{ vars.TT_DESKTOP_CLIENT_ID }}" `
           -CertificatePfxBase64 $env:TT_DESKTOP_SIGNING_PFX -CertificatePassword $env:TT_DESKTOP_SIGNING_PASSWORD -TimestampUrl "http://timestamp.digicert.com"
 
     # 利用者と同じ手順で入れて起動する（証明書・アプリ・Windows App Runtime を外してから、zip のインストールのスクリプトで入れる）
     - name: Install the zip like a new PC and start the app
       shell: pwsh
-      run: ./.github/scripts/verify-desktop-install.ps1 -Zip "AppPackages/ttdeploytool-desktop-v$($env:RELEASE_VERSION).zip" -ExpectedVersion "$($env:RELEASE_VERSION).0" -ResultsDir TestResults
+      run: ./.github/scripts/verify-desktop-install.ps1 -Zip "AppPackages/ttdeploytool-desktop-v$($env:RELEASE_VERSION).zip" -ExpectedVersion "$($env:RELEASE_VERSION).$($env:PACKAGE_REVISION)" -ResultsDir TestResults
 
     - name: Collect
       shell: pwsh

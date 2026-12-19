@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   release.yml の desktop ジョブと、CI（ci.yml の blazor-prototype-windows）が同じ作り方で使う。
-  1. マニフェストの版をタグの X.Y.Z.0 にする（set-msix-identity.ps1。ID の名前と発行元はマニフェストの TTDeployTool / CN=TTDeployTool のまま）
+  1. マニフェストの版をタグの X.Y.Z と Revision（検証の番号）の X.Y.Z.<Revision> にする（set-msix-identity.ps1。ID の名前と発行元はマニフェストの TTDeployTool / CN=TTDeployTool のまま）
   2. マニフェストの発行元が、署名の証明書のサブジェクトと同じかを確かめる（違うと Windows が入れない）
   3. .wapproj（Windows Application Packaging Project）で、x64 と arm64 のバンドル（.msixbundle）を作って署名する
      （パスの長さの上限を避けるため、subst の短いドライブ名で）
@@ -22,6 +22,8 @@
 #Requires -Version 7
 param(
     [Parameter(Mandatory)] [string] $Tag,
+    # パッケージの版の 4 つ目（リリースの検証の番号 N。CI・タグの手での push は 0）
+    [ValidateRange(0, 65535)] [int] $Revision = 0,
     [Parameter(Mandatory)] [string] $OutputDir,
     [string] $ClientId,
     [string] $CertificateThumbprint,
@@ -32,7 +34,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 if ($Tag -notmatch '^v(\d+\.\d+\.\d+)$') { throw "タグ '$Tag' は vX.Y.Z の形ではありません。" }
-$version = "$($Matches[1]).0"
+$version = "$($Matches[1]).$Revision"
 
 # 署名の証明書（公開鍵）と、msbuild に渡す署名の指定
 $pfx = $null
@@ -54,7 +56,7 @@ if ($TimestampUrl) { $signing += "/p:AppxPackageSigningTimestampServerUrl=$Times
 
 try {
     $manifest = "src/TTDeployTool.Controller.Desktop.Blazor.Package/Package.appxmanifest"
-    & "$PSScriptRoot/set-msix-identity.ps1" -Manifest $manifest -Tag $Tag
+    & "$PSScriptRoot/set-msix-identity.ps1" -Manifest $manifest -Tag $Tag -Revision $Revision
     [xml] $xml = Get-Content $manifest -Raw
     $publisher = $xml.Package.Identity.Publisher
     if ($certificate.Subject -ne $publisher) {

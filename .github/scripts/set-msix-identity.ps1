@@ -4,7 +4,8 @@
   （docs/design/desktop/desktop-app.md の 8.1・9.2）。
 
 .DESCRIPTION
-  - Version: タグの版 X.Y.Z から X.Y.Z.0 にする（4 つ目は 0。Store に出していたときの決まりのまま）
+  - Version: タグの版 X.Y.Z と Revision から X.Y.Z.<Revision> にする（Revision はリリースの検証の番号 N。省略すると 0。
+    同じ版の検証をやり直すたびに 4 つ目が上がり、前の検証を入れた PC も更新できる。docs/design/desktop/desktop-blazor-hybrid.md の 16.30）
   - Name / Publisher / PublisherDisplayName: Partner Center でアプリ名を予約したときの値（「製品 ID」の「パッケージ ID」）。
     空なら、マニフェストの今の値（仮の値）のまま。release.yml ではリポジトリの変数から渡す
   Store に出すパッケージの ID は、Partner Center の値と一致しないと受け付けられないため、ビルドの前に設定する（Store への提出は 16.29 でやめ、
@@ -18,6 +19,7 @@
 param(
     [Parameter(Mandatory)] [string] $Manifest,
     [Parameter(Mandatory)] [string] $Tag,
+    [ValidateRange(0, 65535)] [int] $Revision = 0,
     [string] $Name,
     [string] $Publisher,
     [string] $PublisherDisplayName
@@ -25,7 +27,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 if ($Tag -notmatch '^v(\d+)\.(\d+)\.(\d+)$') { throw "タグ '$Tag' は vX.Y.Z の形ではありません。" }
-$version = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
+$version = "$($Matches[1]).$($Matches[2]).$($Matches[3]).$Revision"
 
 $path = (Resolve-Path $Manifest).Path
 [xml] $xml = Get-Content $path -Raw

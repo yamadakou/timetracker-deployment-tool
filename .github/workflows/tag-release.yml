@@ -50,6 +50,7 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
       image_tag: ${{ steps.tag.outputs.image_tag }}
       run_id: ${{ steps.tag.outputs.run_id }}
+      revision: ${{ steps.tag.outputs.revision }}
       commit: ${{ steps.tag.outputs.commit }}
       notes: ${{ steps.tag.outputs.notes }}
 
@@ -98,6 +99,7 @@ jobs:
           {
             echo "ref=$verify"
             echo "image_tag=${verify#v}"
+            echo "revision=${verify##*.}"
           } >> "$GITHUB_OUTPUT"
           echo "検証のタグ $verify を $(git rev-parse --short HEAD)（${GITHUB_REF_NAME}）に付けました（前の版: ${latest:-なし}）。" >> "$GITHUB_STEP_SUMMARY"
           exit 0
@@ -161,6 +163,8 @@ jobs:
       ref: ${{ needs.prepare.outputs.ref }}
       version: ${{ inputs.version }}
       image_tag: ${{ needs.prepare.outputs.image_tag }}
+      # デスクトップアプリのパッケージの版の 4 つ目を検証の番号にする（X.Y.Z.N）
+      revision: ${{ fromJSON(needs.prepare.outputs.revision || '0') }}
     secrets: inherit
 
   verified:

@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   .msixbundle を展開して署名（AppxSignature.p7x）があることを確かめ、中の各 .msix の AppxManifest.xml で次を確かめる。
-  - 版が ExpectedVersion と同じ（タグの X.Y.Z から X.Y.Z.0）
+  - 版が ExpectedVersion と同じ（タグの X.Y.Z と検証の番号 N の X.Y.Z.N）
   - 発行元が ExpectedPublisher と同じ（署名の証明書のサブジェクトと一致しないと、Windows が入れない）
   - 対象 OS が Windows.Desktop の 10.0.17763.0（Windows 10 1809）以降
   - 機能が internetClient と runFullTrust だけ
