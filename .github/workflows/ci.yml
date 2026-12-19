@@ -296,7 +296,7 @@ jobs:
         path: TestResults
 
   # Blazor Hybrid の試作の Windows の部分（desktop-blazor-hybrid.md の 8）: WPF のホストのビルド、Windows との連携の確認（WAM のハンドル・通知・サインイン時の起動・
-  # 通知領域・DPAPI。トークンは取らない）、WebView2 に CDP でつなぐテスト、.wapproj での MSIX の作成と導入、起動時間とメモリ、Store 用のパッケージ（x64・arm64）。
+  # 通知領域・DPAPI。トークンは取らない）、WebView2 に CDP でつなぐテスト、.wapproj での MSIX の作成と導入、起動時間とメモリ、配布用のパッケージ（x64・arm64 の署名した .msixbundle。インストールのスクリプトで入れる）。
   # Azure は使わない。証明書はこのジョブの中だけで使い、保存しない
   blazor-prototype-windows:
     needs: changes
@@ -466,17 +466,49 @@ jobs:
       shell: pwsh
       run: ./.github/scripts/measure-desktop-app.ps1 -Name "Blazor Hybrid (WPF, MSIX)" -AppUserModelId $env:BLAZOR_AUMID -ProcessName ttdeploytool-blazor -Output TestResults/measure-blazor-msix.json
 
-    # リリース（release.yml の desktop ジョブ）と同じ作り方で、Store 用のパッケージ（.msixupload。x64・arm64）を作って中身を確かめる
-    # （リリースのときに初めて失敗しないように。docs/design/desktop/desktop-blazor-hybrid.md の 16.27）。マニフェストは後で戻す
-    - name: Build the Store package (same as the release)
+    # リリース（release.yml の desktop ジョブ）と利用者の手順を、ランナーで通して確かめる（docs/design/desktop/desktop-blazor-hybrid.md の 16.29）。
+    # 1) オーナーと同じく scripts/new-desktop-signing-certificate.ps1（Windows PowerShell 5.1）で固定の証明書を作る
+    # 2) リリースと同じく PFX（シークレットの代わり）と時刻印で、x64・arm64 のバンドルと配布用の zip を作る（版 1.0.1、検証の番号 3 で、パッケージの版は 1.0.1.3）
+    # 3) 証明書・アプリ・Windows App Runtime を外し、初めて入れる PC に近い状態にする
+    # 4) zip を展開し、インストールのスクリプト（Windows PowerShell 5.1）で入れる。証明書は管理者として入れ、依存するパッケージも一緒に入れる
+    # 5) 入れたアプリを起動して、画面と Windows との連携を確かめる
+    - name: Create the signing certificate (same as the owner)
       if: ${{ !cancelled() }}
+      id: signing
       shell: pwsh
       run: |
+        $dir = Join-Path $env:RUNNER_TEMP "signing"
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/new-desktop-signing-certificate.ps1 -OutputDir $dir
+        if ($LASTEXITCODE -ne 0) { throw "証明書を作るスクリプトが失敗しました（終了コード $LASTEXITCODE）。" }
+        foreach ($name in "ttdeploytool-desktop-signing.pfx", "ttdeploytool-desktop-signing.pfx.base64.txt", "ttdeploytool-desktop-signing.password.txt", "ttdeploytool-desktop.cer") {
+          if (-not (Test-Path (Join-Path $dir $name))) { throw "$name がありません。" }
+        }
+        $left = @(Get-ChildItem Cert:\CurrentUser\My | Where-Object FriendlyName -eq "TTDeployTool desktop signing")
+        if ($left.Count -gt 0) { throw "作った証明書が「個人」のストアに残っています。" }
+        "dir=$dir" >> $env:GITHUB_OUTPUT
+
+    - name: Build and sign the MSIX bundle (same as the release)
+      if: ${{ !cancelled() && steps.signing.outcome == 'success' }}
+      shell: pwsh
+      run: |
+        $dir = "${{ steps.signing.outputs.dir }}"
+        $pfx = Get-Content (Join-Path $dir "ttdeploytool-desktop-signing.pfx.base64.txt") -Raw
+        $password = Get-Content (Join-Path $dir "ttdeploytool-desktop-signing.password.txt") -Raw
         try {
-          ./.github/scripts/build-desktop-store.ps1 -Tag v1.0.0 -OutputDir StorePackages
+          ./.github/scripts/build-desktop-msix.ps1 -Tag v1.0.1 -Revision 3 -OutputDir BundlePackages `
+            -CertificatePfxBase64 $pfx -CertificatePassword $password -TimestampUrl "http://timestamp.digicert.com"
         } finally {
           git checkout -- src/TTDeployTool.Controller.Desktop.Blazor.Package/Package.appxmanifest
         }
+        $published = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path BundlePackages/ttdeploytool-desktop.cer).Path)
+        $owner = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $dir "ttdeploytool-desktop.cer"))
+        if ($published.Thumbprint -ne $owner.Thumbprint) { throw "リリースに付く .cer（$($published.Thumbprint)）が、作った証明書（$($owner.Thumbprint)）と違います。" }
+
+    # 3)〜5) は、リリースの検証（release-build.yml の desktop）と同じスクリプト
+    - name: Install the zip like a new PC and start the app (same as the release)
+      if: ${{ !cancelled() && steps.signing.outcome == 'success' }}
+      shell: pwsh
+      run: ./.github/scripts/verify-desktop-install.ps1 -Zip BundlePackages/ttdeploytool-desktop-v1.0.1.zip -ExpectedVersion 1.0.1.3 -ResultsDir TestResults
 
     - name: Upload test results
       if: always()

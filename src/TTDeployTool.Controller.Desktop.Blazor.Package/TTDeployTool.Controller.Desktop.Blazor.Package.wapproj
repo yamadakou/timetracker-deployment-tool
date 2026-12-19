@@ -17,7 +17,7 @@
       <Configuration>Release</Configuration>
       <Platform>x64</Platform>
     </ProjectConfiguration>
-    <!-- Store 用のバンドル（x64・arm64。.github/scripts/build-desktop-store.ps1） -->
+    <!-- 配布用のバンドル（x64・arm64。.github/scripts/build-desktop-msix.ps1） -->
     <ProjectConfiguration Include="Debug|ARM64">
       <Configuration>Debug</Configuration>
       <Platform>ARM64</Platform>

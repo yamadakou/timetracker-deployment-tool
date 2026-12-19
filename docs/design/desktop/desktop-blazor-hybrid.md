@@ -645,3 +645,56 @@ Blazor Hybrid 版を採用し、WinUI 3 版のブランチ（`feature/desktop-ap
 - 2 回目（run 50048993664、9eba224）: 本物の Azure へのデプロイ（計画・今すぐ実行・完了・実行状況）は成功し、デプロイの一覧のパスワードの表示で失敗した（リソースグループは後片付けで削除）。アプリのログでは、パスワードは読めていた。テストが「読み込む」を押した直後に、まだ読み込みが始まっていない「読み込む」が押せることを見て終わったとみなし、読み込みの途中で行を選んでパスワードを読んだため、読み込みが終わって行が作り直され、パスワードが前の行に残った（テストの待ち方の誤り。アプリは読み直しで行を作り直す設計）。読み込みが始まる（処理中の表示が出るか「読み込む」が押せなくなる）のを待ってから、終わるのを待つようにした
 - 3 回目（run 50060471547、7f28be9）: パスワードの表示と期限の変更まで成功し、「Azure から削除…」で失敗した（リソースグループは後片付けで削除）。表の行を押すと選択が切り替わる（Blazor 版の表の動き）のに、テストの `SelectDeploymentAsync` が期限の変更の後も選んだままの行を押して選択を外し、選んだ行の操作の帯（「Azure から削除…」）が消えた。選んであれば押さないようにした（モックの UI テストの `MockUiTests`・`ScheduleInputTests`・`AccessibilityUiTests` 11 件は手元の Chromium で成功）
 - 4 回目（run 50067816804、5bef1e5、2026-12-17）: **成功**（テスト 27 分 20 秒）。本物の Azure で、サインイン → 新しくデプロイ（計画・今すぐ実行・完了・実行状況）→ デプロイの一覧（絞り込み・パスワードの表示・期限の変更）→ Azure から削除（リソースグループも）→ 同じ対象のジョブがあれば計画できない → 別の対象の予定と取り消し → 削除が終わり一覧から消える、を Blazor Hybrid 版（WPF のホスト・WebView2・Playwright の CDP）で確かめた。1〜3 回目の失敗は、どれも WinUI 3 版から移したテストの書き方の誤りで、アプリの変更は要らなかった
+
+### 16.29 Store をやめ、GitHub Release から DL して入れる（オーナーの判断、2026-12-18）
+オーナーの依頼「Store 経由ではなく、DL してインストールできるようにしてください」で、案（固定の自己署名の証明書の MSIX〔推奨〕・信頼された証明書〔Azure Artifact Signing〕の MSIX・zip〔パッケージなし〕）を示し、オーナーの回答で **固定の自己署名の証明書の MSIX** にし、**Store 用のパッケージ（`.msixupload`）はやめた**。
+
+| 項目 | 内容 |
+|---|---|
+| 配布物 | リリースに `ttdeploytool-desktop-vX.Y.Z.zip` と `ttdeploytool-desktop.cer`（署名の証明書の公開鍵。どの版でも同じ）を載せる。zip には `ttdeploytool-desktop-vX.Y.Z.msixbundle`（x64・arm64。.wapproj の SideloadOnly のバンドル）・`.cer`・`ttdeploytool-desktop-install.ps1`（`scripts/install-desktop.ps1`）・`Dependencies\x64`・`Dependencies\arm64`（依存するフレームワークのパッケージ）が入る |
+| 署名 | サブジェクトがパッケージの発行元と同じ `CN=TTDeployTool` の、固定の自己署名の証明書（コード署名用、RSA 3072、10 年）。オーナーが `scripts/new-desktop-signing-certificate.ps1` で作り、リポジトリのシークレット `TT_DESKTOP_SIGNING_PFX`（PFX の Base64）・`TT_DESKTOP_SIGNING_PASSWORD` に登録する。証明書の期限の後も入れられるよう、署名に時刻印（`http://timestamp.digicert.com`）を付ける。シークレットが無ければ、リリースは最初の手順で止まる（CLI・MCP だけの Release を作らない） |
+| 利用者の手順 | zip を展開し、`powershell -ExecutionPolicy Bypass -File .\ttdeploytool-desktop-install.ps1`。証明書が「信頼されたユーザー」（ローカル コンピューター）に無ければ、そのときだけ管理者の確認を出して入れ、`Add-AppxPackage -DependencyPath`（この PC のアーキテクチャの依存するパッケージ）で入れる（前の版があれば更新）。Windows PowerShell 5.1 でも動くよう、UTF-8 の BOM 付き・PowerShell 7 の構文なし。手順書は `docs/DESKTOP_INSTALL.md` |
+| 作り方 | `.github/scripts/build-desktop-msix.ps1`（`build-desktop-store.ps1` から改めた）: 版を X.Y.Z.0 に → マニフェストの発行元と証明書のサブジェクトが同じかを確かめる → subst の短いドライブ名で .wapproj（SideloadOnly・AppxBundle=Always・x64\|arm64）→ `check-msix.ps1`（.msixbundle の署名〔AppxSignature.p7x〕・版・発行元・対象 OS・機能・アーキテクチャ。依存するフレームワークのパッケージは記録に出す）→ 公開鍵（.cer）と配布用の zip を書き出す。`Directory.Build.props` のプロパティは `DesktopBundleBuild` に改めた |
+| CI | `blazor-prototype-windows` で、リリースと利用者の手順を通して確かめる: ① オーナーと同じく `new-desktop-signing-certificate.ps1` を Windows PowerShell 5.1 で動かして証明書を作る（4 つのファイルができ、「個人」のストアに残らない）→ ② リリースと同じく PFX と時刻印で v1.0.1 のバンドルと zip を作る（リリースに付く .cer が作った証明書と同じ）→ ③ アプリ・証明書・Windows App Runtime 2 を外す（Windows App Runtime は外せなければ記録に残す）→ ④ zip を展開し、インストールのスクリプトを Windows PowerShell 5.1 で動かして入れる（証明書を管理者として入れる・依存するパッケージも入れる・版 1.0.1.0）→ ⑤ 入れたアプリを起動して連携の確認（パッケージのアプリ・画面の描画・WebView2）。オーナーの質問「Actions などで実機確認できることは行いましたか？」で、①②③⑤を足した |
+| テスト | `tests/scripts/CheckMsix.Tests.ps1`（10 件）を .msixbundle に合わせて書き直し、`tests/scripts/DesktopScripts.Tests.ps1`（15 件〔PR #53 のレビューの後〕: 構文・BOM・インストールのスクリプトの流れ〔証明書あり・なし・断られた・ファイルなし・依存するパッケージ〔x64・arm64・無い場合・arm64 の PC の x64 のシェル〕・パスの「'」と空白・古い証明書を外す〔一時的なストアで実際に動かす〕・更新と評価版の案内〕）を足した。スクリプトのテストは計 78 件 |
+| ID と変数 | パッケージの ID は `TTDeployTool` / `CN=TTDeployTool` のまま（発行元のハッシュも同じため、CI の成果物から入れたものとデータのフォルダーが同じ）。リポジトリの変数 `TT_DESKTOP_IDENTITY_NAME`・`TT_DESKTOP_PUBLISHER`・`TT_DESKTOP_PUBLISHER_DISPLAY_NAME` は使わない。`TT_DESKTOP_CLIENT_ID` は使う（未設定なら既定のクライアント） |
+| 文書 | `docs/DESKTOP_INSTALL.md`（新規）、README のデスクトップアプリの節、`desktop-app-store.md`・`desktop-app.md` の 8 章に、Store をやめた注記 |
+
+- アプリの「Store の更新」の確認（`StoreContext`）は、Store 以外から入れたパッケージでは例外になり、「更新があります」を出さないだけで害は無いため残した。GitHub Release の新しい版を知らせる機能は、必要ならオーナーの判断で足す
+- v1.0.0 の Release には Store 用の `.msixupload` が付いている（この変更の前に作ったため）。DL して入れられる最初の版は、この変更の後のリリース（例: v1.0.1）
+- 最初の CI（a18a348）で、アプリが Windows App Runtime 2・VCLibs（Desktop を含む）のフレームワークのパッケージに依存していることが `check-msix.ps1` の記録で分かった（ランナーには入っていたため、入れるのは成功した）。入っていない PC では `Add-AppxPackage` が失敗するため、.wapproj が出力する Dependencies の x64・arm64 を zip に同梱し、インストールのスクリプトが `-DependencyPath` で一緒に入れるようにした
+- 足した確認の最初の CI（4488bd5）で、リリースの経路（PFX と時刻印）の署名が、SignTool の「No file timestamp algorithm specified」で失敗した（時刻印のハッシュの方式〔/td〕が要る）。`AppxPackageSigningTimestampDigestAlgorithm=SHA256` を足した。リリースでだけ通る経路のため、CI で確かめていなければ、次のリリースで初めて失敗していた。あわせて、Windows App Runtime 2（ランナーには 2.7.2）が「使用中」で外せなかったため、外す前に前の手順で起動したアプリを止めるようにした
+- 足した確認の 2 回目の CI（5020e16）は成功した。オーナーの証明書の作成（Windows PowerShell 5.1）、リリースと同じ PFX と時刻印での署名、外した状態からの初めてのインストール（管理者として証明書を入れる・版 1.0.1.0）、入れたアプリの起動（パッケージのアプリ・画面の描画・WebView2）を確かめた。Windows App Runtime 2（ランナーの 2.7.2）は、アプリを止めても「使用中」で外せず、zip の依存するパッケージを実際に入れる流れは確かめられていない（入っている版が新しいため、入れ直さない）。管理者の確認（UAC）が出る流れと、VCLibs の無い PC は、ランナーでは確かめられない
+
+### 16.30 リリースの前の検証（検証のタグ vX.Y.Z-verify.N。オーナーの依頼、2026-12-18）
+オーナーの質問「Create Release のワークフローに事前検証として組み込むのはいかがでしょうか？」に、案 A（Release を作る前にデスクトップアプリを検証）・案 B（タグを付ける前に検証）を示した。オーナーの提案「版＋"-"＋検証用を示す文字列＋連番のタグで事前検証を行い、検証 OK の場合のみ版のタグを付けてリリース」で、検証用の文字列は `verify`（rc は「そのまま正式版にできる候補」の意味で、検証に落ちたものに合わないため。オーナーの指摘）、検証の成果物は Actions の成果物だけ（GitHub のプレリリースにはしない）、イメージは検証の名前で push する（いずれもオーナーの回答）。
+
+| 項目 | 内容 |
+|---|---|
+| Create Release（`tag-release.yml`） | 入力に `mode`（`verify` / `publish`）と `verify_number`（公開する検証の番号。省略すると最新）を足した。`verify`: 次の連番の検証のタグ `vX.Y.Z-verify.N` を付け（注記に実行の ID）、`release-build.yml` を呼ぶ。`publish`: 公開する検証のタグの実行が成功し、その実行が同じコミットの Create Release の実行で（`head_sha`・`path`）、成果物（`release-cli`・`release-desktop`・`release-image`）が残っていれば、`release-publish.yml` を呼ぶ（正式のタグはここでは付けない）。今までの最新の版は、正式のタグ（`vX.Y.Z`）だけから読む。続けて 3 回以上起動すると、GitHub の concurrency の仕様で待っている実行が取り消されるため、1 回ずつ実行する |
+| `release-build.yml`（新規） | `cli`（テスト・CLI と MCP サーバーの EXE の zip）・`desktop`（本物の証明書と時刻印で署名・配布用の zip・`verify-desktop-install.ps1` でランナーに入れて起動）・`image`（正式の版の名前を付けずに `:X.Y.Z-verify.N` などで push し、digest を `release-image` に残す）。成果物は Actions の成果物（30 日）。版は検証のタグでなく X.Y.Z にし、ファイル名も正式版の名前にする（公開で作り直さずに載せ替えるため）。チェックアウトは `refs/tags/` で指定する |
+| `release-publish.yml`（新規） | 指定の実行の成果物（CLI・MCP・デスクトップアプリ・イメージの digest）を取り、そろっていること・デスクトップアプリの証明書が今のシークレットの証明書と同じことを確かめてから、`gh release create --target <コミット>` で Release と正式のタグ（注記の無いタグ）を同時に作る（`--generate-notes`。先頭に検証のタグと実行を書く）。イメージは作り直さずに `docker buildx imagetools create` で digest のイメージに `:X.Y.Z` と（最新の版のときだけ）`:latest` を付け足す。最新の版でなければ（古い版の保守）、Release も Latest にしない |
+| `release.yml` | タグ `vX.Y.Z` の手での push だけで動く（`-` の付くタグでは動かない）。`release-build.yml` と `release-publish.yml`（同じ実行の成果物）を続けて呼ぶ。`workflow_call` はやめた |
+| 確認のスクリプト | `.github/scripts/verify-desktop-install.ps1`（新規）: アプリを止めてアプリ・証明書・Windows App Runtime 2 を外し、zip のインストールのスクリプトで入れて、証明書・版・Windows App Runtime を確かめ、起動して連携の確認をする。CI と `release-build.yml` が同じものを使う |
+| 確かめたこと | タグの付け方のスクリプトを、仮のリポジトリと `gh` の代わりで動かした（検証の前の公開は止まる・連番が増える・検証の実行の失敗・成果物の期限切れで止まる・公開で同じコミットに正式のタグ・公開済み・古い版・形の違う版は止まる）。actionlint。ワークフローとしての動きは、次の実際のリリース（v1.0.1 の検証）で確かめる |
+
+- 検証のタグは消さずに残る（どの実行で確かめたかの記録。不要なら消してよい）。GHCR にも `:X.Y.Z-verify.N` のイメージが残る
+- 成果物の保存期間（30 日）を過ぎると公開できないため、検証からやり直す
+- PR #53 の CodeRabbit のレビュー（インラインの 5 件は直した: 起動の確認は型まで真偽値の true を求める・チェックアウトは `refs/tags/`・証明書のパスの「'」・テストのアーキテクチャ・表の「|」）の、設計についての 6 件（いずれも Minor）を、オーナーの判断で提案どおり直した。
+  - A1: タグの手での push では、確かめる前に正式の版の名前のイメージを push していた。ビルドの間は `:X.Y.Z-build.<実行 ID>` で push し、公開で名前を付ける
+  - A2: 公開で、検証のイメージを名前（付け替えられる）で探していた。検証で push したイメージの digest を成果物（`release-image`）に残し、公開は `image@digest` に `:X.Y.Z` と `:latest` を付ける
+  - A3: 公開で、成果物を取る前に正式のタグを付けていた（失敗するとタグだけ残り、同じ版でやり直せない）。Create Release の公開ではタグを付けず、`release-publish.yml` が成果物と証明書を確かめてから `gh release create --target <コミット>` で Release とタグを同時に作る。Release の後のイメージの名前付けの失敗は、その実行の「Re-run failed jobs」でやり直す（手順書の 6）
+  - A4: 検証の後に証明書を入れ替えても、古い証明書の検証を公開できた。公開の前に、成果物の .cer が今のシークレットの証明書（PFX）と同じ拇印かを確かめる（Linux のランナーでも開けるよう、証明書を作るスクリプトの PFX は AES256 で暗号化する）
+  - A5: 証明書を作り直した後、利用者の PC の古い証明書を外す仕組みが無く、手順書の外し方は新しい証明書も外していた。インストールのスクリプトが、新しい証明書を入れるときに同じサブジェクトの古い証明書を同じ管理者の確認で外す。手順書の外し方は拇印を指定する
+  - A6: 公開は常に最新の検証を選んでいた。Create Release に `verify_number` を足し、実機で試した検証を指定して公開できるようにした（省略すると最新。試したものと違う検証を公開した場合の入れ直しを手順書に書いた）
+  - テストを流したとき、Pester の差し替えで元の引数に `$PSBoundParameters`（差し替えの中では空）を使ったため、Get-ChildItem が引数なしでカレントフォルダー（リポジトリ）を一覧し、作業ツリーのファイルをテストの一時フォルダーに移して消した（コミット前の変更以外は git から戻した）。`$PesterBoundParameters` に直し、テストの間はカレントフォルダーを一時フォルダーにし、後始末は一時フォルダーの中だけ消すようにした
+- レビュー用のサブエージェントのレビュー（CodeRabbit の再レビューが上限で行われなかったため。オーナーの依頼）で、次を直した。
+  - タグ `vX.Y.Z` の手での push で古い版を公開すると、`:latest` と Release の Latest が古い版に戻っていた。正式のタグの中で最大の版のときだけ latest にする（`release-publish.yml` の `latest`。Create Release は常に最大）
+  - インストールのスクリプトが、管理者の PowerShell に証明書のパスを `-Command` で渡していた（ネットワークドライブは管理者のセッションから見えない・連続した空白が壊れる）。証明書の中身（Base64）を埋め込んだ命令を `-EncodedCommand` で渡し、`X509Store` で古い証明書を外して入れる
+  - 証明書を作るスクリプトが、「個人」のストアから証明書だけを消し、秘密鍵を PC に残していた。`Remove-Item -DeleteKey`
+  - 公開で、検証のタグの注記の実行が、そのタグのコミットの Create Release の実行かを確かめていなかった。`head_sha` と `path` を確かめる
+  - Create Release を続けて 3 回以上起動すると、待っている実行が取り消される（GitHub の concurrency の仕様）。手順書に 1 回ずつ実行すると書いた
+  - arm64 の PC の x64 のシェル（エミュレーション）では環境変数が AMD64 になり、x64 の依存するパッケージを選んでいた。システムの環境変数（レジストリ）から本来のアーキテクチャを読む
+  - 16.30 の表が A3〜A6 の前のままだった。今のコードに合わせた
+- レビュー（指摘 7）とオーナーの判断で、デスクトップアプリのパッケージの版の 4 つ目を、リリースの検証の番号にした（`vX.Y.Z-verify.N` なら X.Y.Z.N。Store をやめたため、4 つ目を 0 にする決まりは要らない）。検証をやり直すと版が上がるため、前の検証を入れた PC もそのまま更新できる。次の版の X.Y.(Z+1).1 は、前の版のどの検証より大きい。タグの手での push（検証なし）と CI のバンドルの確認は、引数で渡す（手での push は 0、CI は 3 で 1.0.1.3 を確かめる）。`set-msix-identity.ps1`・`build-desktop-msix.ps1` に `-Revision`、`release-build.yml` に `revision` を足した。CLI・MCP の版は X.Y.Z のまま
+

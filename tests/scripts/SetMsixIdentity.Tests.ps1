@@ -35,6 +35,12 @@ Describe "set-msix-identity.ps1" {
         $after.Package.Capabilities.OuterXml | Should -Be $before.Package.Capabilities.OuterXml
     }
 
+    It "Revision（リリースの検証の番号）を版の 4 つ目にする" {
+        & $script:SetIdentity -Manifest $script:Manifest -Tag "v1.2.3" -Revision 7 *> $null
+        ([xml] (Get-Content $script:Manifest -Raw)).Package.Identity.Version | Should -Be "1.2.3.7"
+        { & $script:SetIdentity -Manifest $script:Manifest -Tag "v1.2.3" -Revision 65536 } | Should -Throw
+    }
+
     It "Partner Center の ID と発行元の表示名を設定する" {
         & $script:SetIdentity -Manifest $script:Manifest -Tag "v10.0.1" -Name "12345Contoso.Tool" -Publisher "CN=ABC" -PublisherDisplayName "Contoso" *> $null
         $after = Read-Manifest
