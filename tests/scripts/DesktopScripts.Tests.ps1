@@ -148,7 +148,9 @@ Describe "install-desktop.ps1" {
         }
     }
 
-    It "管理者として動かす命令は、同じサブジェクトの古い証明書を外して新しい証明書を入れる（ストアで確かめる）" {
+    # Windows では CurrentUser のストアが本物の利用者のストアになり、開発者の PC の証明書を書き換えるため、HOME で一時的なストアにできる Linux・macOS だけで動かす
+    # （Windows での管理者の命令は、CI の blazor-prototype-windows がインストールのスクリプトを実際に動かして確かめる。CI の e41ca2f で、Windows の scripts で失敗した）
+    It "管理者として動かす命令は、同じサブジェクトの古い証明書を外して新しい証明書を入れる（ストアで確かめる）" -Skip:$IsWindows {
         # 管理者の命令を、LocalMachine の代わりに一時的な HOME の CurrentUser の TrustedPeople に向けて、別の pwsh で動かす
         # 差し替えたコマンドの中からはスコープによらない環境変数に書く
         Mock Start-Process { $env:TT_TEST_CAPTURED = Decode $ArgumentList; $env:TT_TEST_TRUSTED = "1" }
@@ -171,7 +173,7 @@ $s.Add([Security.Cryptography.X509Certificates.X509Certificate2]::new($old.Expor
         $list = '$s = [Security.Cryptography.X509Certificates.X509Store]::new("TrustedPeople", "CurrentUser"); $s.Open("ReadOnly"); $s.Certificates | ForEach-Object { "$($_.Subject)|$($_.Thumbprint)" }'
         # （このプロセスの実行ファイルは、.NET のツールとして入れた pwsh では dotnet になるため、PATH の pwsh を使う）
         $pwsh = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
-        $env:HOME_SAVED = $env:HOME
+        $savedHome = $env:HOME
         try {
             $env:HOME = $home2
             & $pwsh -NoProfile -Command $seed
@@ -181,8 +183,7 @@ $s.Add([Security.Cryptography.X509Certificates.X509Certificate2]::new($old.Expor
             $after = @(& $pwsh -NoProfile -Command $list)
         }
         finally {
-            $env:HOME = $env:HOME_SAVED
-            Remove-Item Env:HOME_SAVED
+            $env:HOME = $savedHome
         }
         $before.Count | Should -Be 2
         $after | Should -Contain "CN=TTDeployTool|$($script:Thumbprint)"
