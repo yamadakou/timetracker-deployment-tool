@@ -31,7 +31,8 @@ jobs:
     with:
       ref: ${{ github.ref_name }}
       version: ${{ needs.prepare.outputs.version }}
-      image_tag: ${{ needs.prepare.outputs.version }}
+      # 確かめる前に正式の版の名前のイメージが出回らないよう、ビルドの間は別の名前で push し、公開で版と latest を付ける（PR #53 のレビュー）
+      image_tag: ${{ needs.prepare.outputs.version }}-build.${{ github.run_id }}
     secrets: inherit
 
   publish:
@@ -45,5 +46,6 @@ jobs:
       tag: ${{ github.ref_name }}
       version: ${{ needs.prepare.outputs.version }}
       run_id: ${{ github.run_id }}
-      image_source: ${{ needs.prepare.outputs.version }}
+      commit: ${{ github.sha }}
+      notes: "タグ ${{ github.ref_name }} の push で、作って確かめてから公開しました（実行 ${{ github.run_id }}）。"
     secrets: inherit

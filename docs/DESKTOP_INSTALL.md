@@ -54,7 +54,10 @@ TTDeployTool のデスクトップアプリ（Windows）は、GitHub の [Releas
    - `TT_DESKTOP_SIGNING_PASSWORD`: `ttdeploytool-desktop-signing.password.txt` の中身
 3. 登録したら、`.base64.txt` と `.password.txt` を消し、PFX は安全な場所に保管します（リポジトリにコミットしない）。
 
-署名には時刻印を付けるため、証明書の期限が切れた後も、それまでに作った版は入れられます。期限が近づいたら、または秘密鍵が漏れたおそれがあれば、証明書を作り直してシークレットを入れ替えます。そのときは、利用者が新しい `ttdeploytool-desktop.cer` を入れ直す必要があります（インストールのスクリプトが入れます）。
+署名には時刻印を付けるため、証明書の期限が切れた後も、それまでに作った版は入れられます。期限が近づいたら、または秘密鍵が漏れたおそれがあれば、証明書を作り直してシークレットを入れ替えます。
+- 入れ替えた後は、Create Release の検証（`mode=verify`）からやり直します。入れ替える前の検証は公開できません（公開のときに、成果物の証明書が今のシークレットの証明書と同じかを確かめ、違えば止めます）
+- 利用者は、新しい版の zip のインストールのスクリプトを実行すると、新しい `ttdeploytool-desktop.cer` を入れ、同じサブジェクト（`CN=TTDeployTool`）の古い証明書を同じ管理者の確認で外します
+- 漏れたおそれがある場合は、利用者に早めに新しい版を入れてもらうか、5 の手順で古い証明書（拇印を指定）を外してもらってください
 
 サインインに使うアプリ登録のクライアント ID は、リポジトリの変数（Variables）`TT_DESKTOP_CLIENT_ID` で渡します。未設定なら、既定のクライアントでサインインします。
 
@@ -62,13 +65,18 @@ TTDeployTool のデスクトップアプリ（Windows）は、GitHub の [Releas
 
 「設定」→「アプリ」→「インストールされているアプリ」で「TTDeployTool」を選び、「アンインストール」を押します（PowerShell なら `Get-AppxPackage -Name TTDeployTool | Remove-AppxPackage`）。設定・ジョブの記録・診断用のログ（`%LOCALAPPDATA%\Packages\TTDeployTool_<発行元のハッシュ>\LocalState`）も消えます。Azure 上のデプロイは消えないため、不要なものは先にアプリの「デプロイの一覧」から削除してください。
 
-証明書も外す場合は、管理者の PowerShell で次を実行します（サブジェクトが `CN=TTDeployTool` の証明書を「信頼されたユーザー」から外します）。
+証明書も外す場合は、管理者の PowerShell で、外す証明書の拇印（`ttdeploytool-desktop.cer` をダブルクリック →「詳細」→「拇印」）を指定して次を実行します（拇印を指定するのは、証明書を作り直した後に、新しい証明書まで外さないためです）。
 ```powershell
-Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq "CN=TTDeployTool" | Remove-Item
+Remove-Item Cert:\LocalMachine\TrustedPeople\<拇印>
 ```
+入っている TTDeployTool の証明書は `Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq "CN=TTDeployTool"` で一覧できます。
 
 評価用に CI の成果物から入れたアプリ（ID が `TTDeployTool.BlazorPrototype` のもの）は別のアプリとして残るため、同じように「設定」→「アプリ」から外してください。
 
 ## 6. 公開の前に試す（リポジトリの管理者）
 
 Create Release の検証（`mode=verify`）が通ると、その実行の Artifacts の `release-desktop` に、公開するものと同じ `ttdeploytool-desktop-vX.Y.Z.zip` が入ります（30 日）。DL して展開し、2 と同じ手順で入れると、公開の前に実機で確かめられます。公開（`mode=publish`）は同じ zip を Release に載せるため、検証の版を入れた PC は、公開の後に入れ直す必要はありません。
+
+- 検証を何回かやり直した場合（`vX.Y.Z-verify.1`、`.2` …）、公開は既定で最新の検証のものです。実機で試した検証を公開するときは、公開の実行で `verify_number` にその番号を入れます
+- 試したものと違う検証を公開すると、同じ版（X.Y.Z.0）で中身が違うため、試した PC では更新できません。その PC では、5 の手順でアプリを外してから入れ直してください（設定・ジョブの記録は消えます）
+- 公開で Release を作った後に、イメージの名前付けだけが失敗した場合は、その実行の「Re-run failed jobs」でやり直します（Release を作る前に失敗した場合は、正式のタグは付かないため、`mode=publish` をそのままやり直せます）

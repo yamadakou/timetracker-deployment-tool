@@ -67,12 +67,20 @@ Describe "install-desktop.ps1" {
         Mock Test-Path { Microsoft.PowerShell.Management\Test-Path -Path $Path }
         Mock Test-Path { $env:TT_TEST_TRUSTED -eq "1" } -ParameterFilter { $Path -like "Cert:\LocalMachine\TrustedPeople\*" }
         Mock Start-Process { $env:TT_TEST_TRUSTED = "1" }
+        # 証明書のストアの一覧（Linux には Cert: のドライブが無い。古い証明書は無いものとする）。ほかは本物の Get-ChildItem に渡す
+        # （元の呼び出しの引数は $PesterBoundParameters。$PSBoundParameters は空で、引数なしの一覧になる）
+        Mock Get-ChildItem { Microsoft.PowerShell.Management\Get-ChildItem @PesterBoundParameters }
+        Mock Get-ChildItem { @() } -ParameterFilter { "$Path" -like "Cert:*" }
+        # 万一の誤りでもリポジトリに触れないよう、テストの間はカレントフォルダーを一時フォルダーにする
+        Push-Location $script:Work
         Mock Add-AppxPackage { }
         Mock Get-AppxPackage { $null }
     }
 
     AfterEach {
-        Remove-Item -Recurse -Force $script:Work
+        Pop-Location
+        # 一時フォルダーの中のときだけ消す
+        if ($script:Work -and $script:Work.StartsWith([IO.Path]::GetTempPath())) { Remove-Item -Recurse -Force $script:Work }
         Remove-Item Env:TT_TEST_TRUSTED -ErrorAction SilentlyContinue
         $env:PROCESSOR_ARCHITECTURE = $script:Architecture
         $env:PROCESSOR_ARCHITEW6432 = $script:Architecture6432
@@ -128,6 +136,19 @@ Describe "install-desktop.ps1" {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseInput($command, [ref] $null, [ref] $errors) | Out-Null
             $errors.Count -eq 0 -and $command -like "*O''Brien*"
+        }
+    }
+
+    It "証明書を作り直した後は、同じサブジェクトの古い証明書を外してから新しい証明書を入れる（新しい証明書は外さない）" {
+        Mock Get-ChildItem { @([pscustomobject] @{ Subject = "CN=TTDeployTool"; Thumbprint = "OLD0000000000000000000000000000000000000" }) } -ParameterFilter { "$Path" -like "Cert:*" }
+        $output = & $script:Script 6>&1 | Out-String
+        $output | Should -Match "前の署名の証明書（拇印 OLD0000000000000000000000000000000000000）を外します"
+        Should -Invoke Start-Process -Times 1 -ParameterFilter {
+            $command = $ArgumentList[-1]
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseInput($command, [ref] $null, [ref] $errors) | Out-Null
+            $errors.Count -eq 0 -and $command -like "*Remove-Item; Import-Certificate*" -and
+                $command -like "*`$_.Subject -eq 'CN=TTDeployTool'*" -and $command -like "*`$_.Thumbprint -ne '$($script:Thumbprint)'*"
         }
     }
 

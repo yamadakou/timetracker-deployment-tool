@@ -37,7 +37,8 @@ $cert = New-SelfSignedCertificate -Type Custom -Subject $Subject -KeyUsage Digit
     -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
 try {
     $pfx = Join-Path $OutputDir "ttdeploytool-desktop-signing.pfx"
-    Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
+    # AES256 で暗号化する（公開のときに Linux のランナーでも開き、今の証明書かを確かめるため）
+    Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $password -AsPlainText -Force) -CryptoAlgorithmOption AES256_SHA256 | Out-Null
     Export-Certificate -Cert $cert -FilePath (Join-Path $OutputDir "ttdeploytool-desktop.cer") | Out-Null
     [Convert]::ToBase64String([IO.File]::ReadAllBytes($pfx)) | Set-Content -NoNewline -Path (Join-Path $OutputDir "ttdeploytool-desktop-signing.pfx.base64.txt")
     $password | Set-Content -NoNewline -Path (Join-Path $OutputDir "ttdeploytool-desktop-signing.password.txt")

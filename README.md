@@ -738,9 +738,9 @@ dotnet publish .\src\TTDeployTool.Controller.Cli\TTDeployTool.Controller.Cli.csp
 - CI（`.github/workflows/ci.yml`）: PR と `main` への push のたびに、ビルドと単体テスト・スクリプトのテスト・上の E2E テスト・MCP サーバーのイメージの確認・デスクトップアプリの配布用のパッケージの作成・確認とインストールのスクリプトでの導入・デスクトップアプリの UI テスト（署名した MSIX を導入して画面を操作する）を実行します。変更がドキュメント（`docs/` の下と `*.md`）だけのときは省きます（Actions の **CI** → Run workflow で手動実行すると、変更にかかわらずすべて実行します）
 - リリース（`.github/workflows/tag-release.yml`）: Actions の **Create Release** → Run workflow で、版（例: `1.0.1`。`v` は付けない）と mode を入れて 2 回実行します。
   1. `mode=verify`（検証）: 実行したブランチの最新のコミットに検証のタグ `vX.Y.Z-verify.N`（N は 1 からの連番）を付け、テスト・CLI と MCP サーバーの EXE・デスクトップアプリ（本物の証明書で署名し、ランナーに入れて起動して確かめる）・MCP サーバーのイメージ（`:X.Y.Z-verify.N`）を作ります。Release は作らず、成果物はその実行の Artifacts（30 日）に置きます（実機で確かめられます）
-  2. `mode=publish`（公開）: 最新の検証が成功していれば、同じコミットにタグ `vX.Y.Z` を付け、検証の成果物を作り直さずに Release に載せ、イメージに `:X.Y.Z` と `:latest` を付けます。検証に失敗したら、直してから検証をやり直します（連番が増えます）
+  2. `mode=publish`（公開）: 検証（`verify_number` で番号を指定。省略すると最新）が成功していれば、検証の成果物を作り直さずに Release に載せ、同時に同じコミットにタグ `vX.Y.Z` を付け、検証のイメージ（digest で指定）に `:X.Y.Z` と `:latest` を付けます。デスクトップアプリの証明書が今のシークレットのものでなければ止まります。検証に失敗したら、直してから検証をやり直します（連番が増えます）
   
-  タグ `vX.Y.Z` を手で push した場合は、検証と公開を 1 回の実行で行います（`.github/workflows/release.yml`）。
+  タグ `vX.Y.Z` を手で push した場合は、検証と公開を 1 回の実行で行います（`.github/workflows/release.yml`。イメージは確かめ終わるまで `:X.Y.Z-build.<実行 ID>` で push し、公開で `:X.Y.Z` と `:latest` を付けます）。
 - リンク切れのチェック（[lychee](https://github.com/lycheeverse/lychee)。設定は `lychee.toml`）: Markdown の中のファイルと見出し（`#...`）へのリンクは、CI の `links` ジョブで PR と `main` への push のたびに確かめます（ドキュメントだけの変更でも省きません）。外部のサイトへのリンクは、相手の都合で一時的に失敗することがあるため、**Links** ワークフロー（`.github/workflows/links.yml`）で月 1 回確かめ、切れていればラベル `link-check` の Issue で知らせます（Actions の **Links** → Run workflow で手動でも実行できます）
 
 ### 設計概要

@@ -8,7 +8,8 @@
   - ttdeploytool-desktop.cer（署名の証明書の公開鍵）
   - ttdeploytool-desktop-install.ps1（このスクリプト）
   - Dependencies\x64・Dependencies\arm64（アプリが依存するフレームワークのパッケージ。Windows App Runtime・VCLibs）
-  1. 署名の証明書が「信頼されたユーザー」（ローカル コンピューター）に無ければ入れる（このときだけ管理者の確認が出る。最初の 1 回だけ）
+  1. 署名の証明書が「信頼されたユーザー」（ローカル コンピューター）に無ければ入れる（このときだけ管理者の確認が出る。最初の 1 回だけ）。
+     同じサブジェクトの古い証明書（証明書を作り直す前のもの）があれば、同じ管理者の確認で外す
   2. アプリを、この PC のアーキテクチャの依存するパッケージと一緒に入れる（依存するパッケージは、同じか新しい版が入っていれば入れ直さない）。
      前の版が入っていれば更新する（設定・ジョブの記録はそのまま）
   Windows PowerShell 5.1 でも日本語を読めるよう、UTF-8 の BOM 付きで保存する（tests/scripts/DesktopScripts.Tests.ps1 で確かめる）。
@@ -41,9 +42,14 @@ if (Test-Path $trusted) {
 }
 else {
     Write-Host "署名の証明書（$($cert.Subject)、拇印 $($cert.Thumbprint)）を「信頼されたユーザー」に入れます。管理者の確認が出たら「はい」を押してください。"
+    # 証明書を作り直した（漏洩のおそれなど）後は、同じサブジェクトの古い証明書を外してから入れる（信頼を残さないため。同じ管理者の確認で行う。PR #53 のレビュー）
+    $old = @(Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object { $_.Subject -eq $cert.Subject -and $_.Thumbprint -ne $cert.Thumbprint })
+    foreach ($o in $old) { Write-Host "前の署名の証明書（拇印 $($o.Thumbprint)）を外します。" }
     # パスに「'」があっても壊れないよう、単一引用符の中では「''」に重ねる（例: C:\Users\O'Brien\Downloads。PR #53 のレビュー）
     $quoted = (Resolve-Path $Certificate).Path -replace "'", "''"
-    $command = "Import-Certificate -FilePath '$quoted' -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null"
+    $subject = $cert.Subject -replace "'", "''"
+    $command = "Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object { `$_.Subject -eq '$subject' -and `$_.Thumbprint -ne '$($cert.Thumbprint)' } | Remove-Item; " +
+        "Import-Certificate -FilePath '$quoted' -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null"
     Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $command)
     if (-not (Test-Path $trusted)) { throw "署名の証明書を入れられませんでした（管理者の確認で「いいえ」を押した場合など）。もう一度実行してください。" }
     Write-Host "署名の証明書を入れました。"

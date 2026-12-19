@@ -2,12 +2,16 @@ name: Release Publish
 
 # release-build.yml で作って確かめた成果物を、作り直さずに GitHub Release に載せ、コンテナイメージに版と latest の名前を付け足す
 # （docs/design/desktop/desktop-blazor-hybrid.md の 16.30）。「Create Release」（tag-release.yml）の「公開」と、タグ vX.Y.Z の push（release.yml）から呼ぶ。
-# 成果物は run_id の実行（検証の実行、または同じ実行）から取る（保存期間は 30 日）
+# 成果物は run_id の実行（検証の実行、または同じ実行）から取る（保存期間は 30 日）。PR #53 のレビューで、次のようにした。
+# - 成果物（CLI・MCP・デスクトップアプリ・イメージの digest）がそろい、デスクトップアプリの証明書が今のシークレットの証明書と同じことを確かめてから、
+#   Release を作るときに正式のタグを commit に付ける（タグだけが残らないように。タグが既にあればそれを使う）
+# - イメージは、名前（付け替えられる）でなく、検証で push した digest で指定して名前を付け足す
+# Release を作った後にイメージの名前付けだけが失敗したら、この実行の「Re-run failed jobs」でやり直す（成果物とイメージは残っている）
 on:
   workflow_call:
     inputs:
       tag:
-        description: "公開するタグ（vX.Y.Z。呼ぶ側が作って push したもの）"
+        description: "公開するタグ（vX.Y.Z）"
         required: true
         type: string
       version:
@@ -15,11 +19,15 @@ on:
         required: true
         type: string
       run_id:
-        description: "成果物（release-cli・release-desktop）を作った実行の ID"
+        description: "成果物（release-cli・release-desktop・release-image）を作った実行の ID"
         required: true
         type: string
-      image_source:
-        description: "版と latest の名前を付け足す、push 済みのイメージの名前（タグ。例: 1.0.1-verify.1）"
+      commit:
+        description: "タグを付けるコミット（タグが無ければ、Release を作るときに付ける）"
+        required: true
+        type: string
+      notes:
+        description: "リリースノートの先頭に書く文（どの検証のものか）"
         required: true
         type: string
 
@@ -33,6 +41,8 @@ jobs:
       contents: write
       # 別の実行の成果物を取るため
       actions: read
+    outputs:
+      digest: ${{ steps.check.outputs.digest }}
 
     steps:
     - uses: actions/download-artifact@v7
@@ -49,19 +59,53 @@ jobs:
         run-id: ${{ inputs.run_id }}
         github-token: ${{ secrets.GITHUB_TOKEN }}
 
-    # 成果物がそろっているかを確かめてから、Release を作る（CLI・MCP サーバー・デスクトップアプリの zip と、署名の証明書の公開鍵）
+    - uses: actions/download-artifact@v7
+      with:
+        name: release-image
+        path: image
+        run-id: ${{ inputs.run_id }}
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Check the artifacts
+      id: check
+      env:
+        TAG: ${{ inputs.tag }}
+      run: |
+        set -euo pipefail
+        for f in "out/ttdeploytool-cli-$TAG.zip" "out/ttdeploytool-mcp-$TAG.zip" "out/ttdeploytool-desktop-$TAG.zip" out/ttdeploytool-desktop.cer image/image-digest.txt; do
+          if [[ ! -f "$f" ]]; then echo "::error::成果物 $f がありません（実行 ${{ inputs.run_id }}）。"; ls -laR out image; exit 1; fi
+        done
+        digest=$(tr -d '[:space:]' < image/image-digest.txt)
+        if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "::error::イメージの digest が正しくありません: $digest"; exit 1; fi
+        echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+    # 検証の後に証明書を作り直してシークレットを入れ替えた（漏洩のおそれなど）場合に、古い証明書で署名したものを公開しないよう、
+    # 成果物の証明書が今のシークレットの証明書と同じかを確かめる（PR #53 のレビュー）
+    - name: Check the signing certificate is the current one
+      shell: pwsh
+      env:
+        TT_DESKTOP_SIGNING_PFX: ${{ secrets.TT_DESKTOP_SIGNING_PFX }}
+        TT_DESKTOP_SIGNING_PASSWORD: ${{ secrets.TT_DESKTOP_SIGNING_PASSWORD }}
+      run: |
+        if (-not $env:TT_DESKTOP_SIGNING_PFX) { throw "シークレット TT_DESKTOP_SIGNING_PFX がありません。" }
+        $current = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($env:TT_DESKTOP_SIGNING_PFX), $env:TT_DESKTOP_SIGNING_PASSWORD)
+        $published = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path out/ttdeploytool-desktop.cer).Path)
+        if ($published.Thumbprint -ne $current.Thumbprint) {
+          throw "成果物の署名の証明書（拇印 $($published.Thumbprint)）が、今のシークレットの証明書（拇印 $($current.Thumbprint)）と違います。証明書を入れ替えた後は、mode=verify からやり直してください。"
+        }
+        Write-Host "署名の証明書は今のシークレットのものです（拇印 $($current.Thumbprint)）。"
+
     - name: Create GitHub Release
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         TAG: ${{ inputs.tag }}
+        COMMIT: ${{ inputs.commit }}
+        NOTES: ${{ inputs.notes }}
       run: |
         set -euo pipefail
-        files=("out/ttdeploytool-cli-$TAG.zip" "out/ttdeploytool-mcp-$TAG.zip" "out/ttdeploytool-desktop-$TAG.zip" "out/ttdeploytool-desktop.cer")
-        for f in "${files[@]}"; do
-          if [[ ! -f "$f" ]]; then echo "::error::成果物 $f がありません（実行 ${{ inputs.run_id }}）。"; ls -la out; exit 1; fi
-        done
-        gh release create "$TAG" "${files[@]}" --repo "${{ github.repository }}" --verify-tag --title "$TAG" --generate-notes
-        echo "Release $TAG を作りました（成果物は実行 ${{ inputs.run_id }} のもの）。" >> "$GITHUB_STEP_SUMMARY"
+        gh release create "$TAG" "out/ttdeploytool-cli-$TAG.zip" "out/ttdeploytool-mcp-$TAG.zip" "out/ttdeploytool-desktop-$TAG.zip" out/ttdeploytool-desktop.cer \
+          --repo "${{ github.repository }}" --target "$COMMIT" --title "$TAG" --notes "$NOTES" --generate-notes
+        echo "Release $TAG を作りました（コミット ${COMMIT:0:7}、成果物は実行 ${{ inputs.run_id }} のもの）。" >> "$GITHUB_STEP_SUMMARY"
 
   image:
     needs: release
@@ -74,12 +118,12 @@ jobs:
     - name: Log in to GHCR
       run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-    # 作り直さずに、確かめたイメージに名前を付け足す
+    # 作り直さずに、確かめたイメージ（digest で指定）に名前を付け足す
     - name: Tag the image with the version and latest
       env:
         RELEASE_VERSION: ${{ inputs.version }}
-        IMAGE_SOURCE: ${{ inputs.image_source }}
+        DIGEST: ${{ needs.release.outputs.digest }}
       run: |
         image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ttdeploytool-mcp
-        docker buildx imagetools create -t "$image:$RELEASE_VERSION" -t "$image:latest" "$image:$IMAGE_SOURCE"
-        echo "イメージ $image:$IMAGE_SOURCE に $RELEASE_VERSION と latest を付けました。" >> "$GITHUB_STEP_SUMMARY"
+        docker buildx imagetools create -t "$image:$RELEASE_VERSION" -t "$image:latest" "$image@$DIGEST"
+        echo "イメージ $image@$DIGEST に $RELEASE_VERSION と latest を付けました。" >> "$GITHUB_STEP_SUMMARY"

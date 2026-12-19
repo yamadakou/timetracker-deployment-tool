@@ -5,7 +5,8 @@ name: Release Build
 # - cli: テストと、CLI・MCP サーバー（stdio）の単一ファイルの EXE の zip（版は version。ファイル名は正式版の名前 -vX.Y.Z）
 # - desktop: デスクトップアプリの x64・arm64 の .msixbundle を、リポジトリのシークレットの固定の証明書と時刻印で署名し、配布用の zip を作り、
 #   利用者と同じ手順でランナーに入れて起動して確かめる（verify-desktop-install.ps1）
-# - image: MCP サーバー（HTTP）のコンテナイメージを image_tag の名前で GHCR に push する（公開のときに、同じイメージに版と latest の名前を付け足す）
+# - image: MCP サーバー（HTTP）のコンテナイメージを image_tag の名前（検証・ビルド用。正式の版の名前は付けない）で GHCR に push し、
+#   その digest を成果物（release-image）に残す（公開のときに、同じ digest のイメージに版と latest の名前を付け足す）
 # 同じ名前のブランチがあってもタグを取るよう、チェックアウトは refs/tags/ を付けて指定する（PR #53 のレビュー）。
 # 公開のときに作り直さずに載せ替えるため、成果物の版は検証のタグ（vX.Y.Z-verify.N）ではなく version（X.Y.Z）にする
 # （デスクトップアプリのパッケージの版は数字 4 つの X.Y.Z.0 で、検証と正式版で同じになるため、作り直すと同じ版で中身の違うパッケージになる）
@@ -21,7 +22,7 @@ on:
         required: true
         type: string
       image_tag:
-        description: "GHCR に push するイメージの名前（タグ。例: 1.0.1-verify.1）"
+        description: "GHCR に push するイメージの名前（タグ。例: 1.0.1-verify.1。正式の版 X.Y.Z は付けない）"
         required: true
         type: string
 
@@ -158,3 +159,15 @@ jobs:
           --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
           --label org.opencontainers.image.version="$RELEASE_VERSION" .
         docker push "$image:$IMAGE_TAG"
+        # 公開のときに名前（付け替えられる）でなく中身の digest で指定するため、push したイメージの digest を成果物に残す（PR #53 のレビュー）
+        digest=$(docker buildx imagetools inspect "$image:$IMAGE_TAG" --format '{{.Manifest.Digest}}')
+        if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "::error::イメージの digest を読めませんでした: $digest"; exit 1; fi
+        mkdir -p out
+        echo "$digest" > out/image-digest.txt
+        echo "イメージ $image:$IMAGE_TAG（$digest）を push しました。" >> "$GITHUB_STEP_SUMMARY"
+
+    - uses: actions/upload-artifact@v7
+      with:
+        name: release-image
+        path: out
+        retention-days: 30
