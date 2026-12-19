@@ -41,7 +41,9 @@ if (Test-Path $trusted) {
 }
 else {
     Write-Host "署名の証明書（$($cert.Subject)、拇印 $($cert.Thumbprint)）を「信頼されたユーザー」に入れます。管理者の確認が出たら「はい」を押してください。"
-    $command = "Import-Certificate -FilePath '$((Resolve-Path $Certificate).Path)' -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null"
+    # パスに「'」があっても壊れないよう、単一引用符の中では「''」に重ねる（例: C:\Users\O'Brien\Downloads。PR #53 のレビュー）
+    $quoted = (Resolve-Path $Certificate).Path -replace "'", "''"
+    $command = "Import-Certificate -FilePath '$quoted' -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null"
     Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $command)
     if (-not (Test-Path $trusted)) { throw "署名の証明書を入れられませんでした（管理者の確認で「いいえ」を押した場合など）。もう一度実行してください。" }
     Write-Host "署名の証明書を入れました。"

@@ -111,9 +111,24 @@ Describe "install-desktop.ps1" {
 
     It "Dependencies が無ければ、依存するパッケージなしで入れて、失敗しうることを伝える" {
         $env:TT_TEST_TRUSTED = "1"
+        # arm64 の Windows で流しても、x64 として確かめる（PR #53 のレビュー）
+        $env:PROCESSOR_ARCHITECTURE = "AMD64"
         $output = & $script:Script 6>&1 | Out-String
         $output | Should -Match "依存するパッケージ（Dependencies.x64）がありません"
         Should -Invoke Add-AppxPackage -Times 1 -ParameterFilter { -not $DependencyPath }
+    }
+
+    It "フォルダーの名前に「'」があっても、管理者として証明書を入れる命令が壊れない" {
+        $dir = Join-Path $script:Work "O'Brien"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        Get-ChildItem $script:Work -File | Move-Item -Destination $dir
+        & (Join-Path $dir "ttdeploytool-desktop-install.ps1") *> $null
+        Should -Invoke Start-Process -Times 1 -ParameterFilter {
+            $command = $ArgumentList[-1]
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseInput($command, [ref] $null, [ref] $errors) | Out-Null
+            $errors.Count -eq 0 -and $command -like "*O''Brien*"
+        }
     }
 
     It "管理者の確認で断られれば、アプリを入れずに止まる" {
