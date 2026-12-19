@@ -125,6 +125,14 @@ jobs:
           echo "::error::検証 $verify の実行（$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id）が成功していません（$conclusion）。直してから mode=verify でやり直してください。"
           exit 1
         fi
+        # 注記の実行が、この検証のタグのコミットで動いた Create Release の実行かを確かめる（手で付けたタグなどで、別のコミットの成果物を公開しないため。PR #53 のレビュー）
+        commit=$(git rev-list -n 1 "$verify")
+        run_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.head_sha')
+        run_path=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.path')
+        if [[ "$run_sha" != "$commit" || "$run_path" != ".github/workflows/tag-release.yml" ]]; then
+          echo "::error::検証のタグ $verify（コミット ${commit:0:7}）と、注記の実行 $run_id（コミット ${run_sha:0:7}、$run_path）が対応していません。mode=verify でやり直してください。"
+          exit 1
+        fi
         artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" --jq '[.artifacts[] | select(.expired | not) | .name] | join(" ")')
         for name in release-cli release-desktop release-image; do
           if [[ " $artifacts " != *" $name "* ]]; then
@@ -132,7 +140,6 @@ jobs:
             exit 1
           fi
         done
-        commit=$(git rev-list -n 1 "$verify")
         {
           echo "tag=$tag"
           echo "run_id=$run_id"
@@ -184,4 +191,6 @@ jobs:
       run_id: ${{ needs.prepare.outputs.run_id }}
       commit: ${{ needs.prepare.outputs.commit }}
       notes: ${{ needs.prepare.outputs.notes }}
+      # 公開する版は、今までの最新の版より大きいことを prepare で確かめている
+      latest: true
     secrets: inherit

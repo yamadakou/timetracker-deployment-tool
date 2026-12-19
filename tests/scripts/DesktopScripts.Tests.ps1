@@ -18,6 +18,13 @@ BeforeAll {
         if (-not (Get-Command $name -ErrorAction SilentlyContinue)) { Set-Item "function:global:$name" { param([string] $Name, [string] $Path, [string[]] $DependencyPath) } }
     }
 
+    # 管理者として動かす命令（-EncodedCommand の Base64 の UTF-16）を文字に戻す
+    function script:Decode([string[]] $ArgumentList) {
+        $i = [Array]::IndexOf($ArgumentList, "-EncodedCommand")
+        if ($i -lt 0) { return "" }
+        return [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($ArgumentList[$i + 1]))
+    }
+
     # 自己署名の証明書の公開鍵（.cer）を書く
     function script:New-Cer([string] $Path) {
         $rsa = [Security.Cryptography.RSA]::Create(2048)
@@ -71,6 +78,8 @@ Describe "install-desktop.ps1" {
         # （元の呼び出しの引数は $PesterBoundParameters。$PSBoundParameters は空で、引数なしの一覧になる）
         Mock Get-ChildItem { Microsoft.PowerShell.Management\Get-ChildItem @PesterBoundParameters }
         Mock Get-ChildItem { @() } -ParameterFilter { "$Path" -like "Cert:*" }
+        # 本来のアーキテクチャ（レジストリ）は、テストでは環境変数 PROCESSOR_ARCHITECTURE の値にする
+        Mock Get-ItemProperty { [pscustomobject] @{ PROCESSOR_ARCHITECTURE = $env:PROCESSOR_ARCHITECTURE } }
         # 万一の誤りでもリポジトリに触れないよう、テストの間はカレントフォルダーを一時フォルダーにする
         Push-Location $script:Work
         Mock Add-AppxPackage { }
@@ -95,7 +104,7 @@ Describe "install-desktop.ps1" {
 
     It "証明書が無ければ、管理者として「信頼されたユーザー」に入れてから、アプリを入れる" {
         & $script:Script *> $null
-        Should -Invoke Start-Process -Times 1 -ParameterFilter { $Verb -eq "RunAs" -and ($ArgumentList -join " ") -like "*Cert:\LocalMachine\TrustedPeople*" }
+        Should -Invoke Start-Process -Times 1 -ParameterFilter { $Verb -eq "RunAs" -and (Decode $ArgumentList) -like "*'TrustedPeople', 'LocalMachine'*" }
         Should -Invoke Test-Path -ParameterFilter { $Path -eq "Cert:\LocalMachine\TrustedPeople\$($script:Thumbprint)" }
         Should -Invoke Add-AppxPackage -Times 1
     }
@@ -126,30 +135,78 @@ Describe "install-desktop.ps1" {
         Should -Invoke Add-AppxPackage -Times 1 -ParameterFilter { -not $DependencyPath }
     }
 
-    It "フォルダーの名前に「'」があっても、管理者として証明書を入れる命令が壊れない" {
-        $dir = Join-Path $script:Work "O'Brien"
+    It "フォルダーの名前に「'」や連続した空白があっても、管理者として動かす命令はパスを使わず壊れない" {
+        $dir = Join-Path $script:Work "O'Brien  dl"
         New-Item -ItemType Directory -Path $dir | Out-Null
         Get-ChildItem $script:Work -File | Move-Item -Destination $dir
         & (Join-Path $dir "ttdeploytool-desktop-install.ps1") *> $null
         Should -Invoke Start-Process -Times 1 -ParameterFilter {
-            $command = $ArgumentList[-1]
+            $command = Decode $ArgumentList
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseInput($command, [ref] $null, [ref] $errors) | Out-Null
-            $errors.Count -eq 0 -and $command -like "*O''Brien*"
+            $errors.Count -eq 0 -and $command -notlike "*O'Brien*" -and $ArgumentList -notcontains "-Command"
         }
     }
 
-    It "証明書を作り直した後は、同じサブジェクトの古い証明書を外してから新しい証明書を入れる（新しい証明書は外さない）" {
+    It "管理者として動かす命令は、同じサブジェクトの古い証明書を外して新しい証明書を入れる（ストアで確かめる）" {
+        # 管理者の命令を、LocalMachine の代わりに一時的な HOME の CurrentUser の TrustedPeople に向けて、別の pwsh で動かす
+        # 差し替えたコマンドの中からはスコープによらない環境変数に書く
+        Mock Start-Process { $env:TT_TEST_CAPTURED = Decode $ArgumentList; $env:TT_TEST_TRUSTED = "1" }
+        & $script:Script *> $null
+        $captured = $env:TT_TEST_CAPTURED
+        Remove-Item Env:TT_TEST_CAPTURED
+        $captured | Should -Not -BeNullOrEmpty
+        $home2 = Join-Path $script:Work "home"
+        New-Item -ItemType Directory -Path $home2 | Out-Null
+        $seed = @'
+$rsa = [Security.Cryptography.RSA]::Create(2048)
+$req = [Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=TTDeployTool", $rsa, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+$old = $req.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddYears(1))
+$rsa2 = [Security.Cryptography.RSA]::Create(2048)
+$req2 = [Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=Other", $rsa2, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+$other = $req2.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddYears(1))
+$s = [Security.Cryptography.X509Certificates.X509Store]::new("TrustedPeople", "CurrentUser"); $s.Open("ReadWrite")
+$s.Add([Security.Cryptography.X509Certificates.X509Certificate2]::new($old.Export("Cert"))); $s.Add([Security.Cryptography.X509Certificates.X509Certificate2]::new($other.Export("Cert"))); $s.Close()
+'@
+        $list = '$s = [Security.Cryptography.X509Certificates.X509Store]::new("TrustedPeople", "CurrentUser"); $s.Open("ReadOnly"); $s.Certificates | ForEach-Object { "$($_.Subject)|$($_.Thumbprint)" }'
+        # （このプロセスの実行ファイルは、.NET のツールとして入れた pwsh では dotnet になるため、PATH の pwsh を使う）
+        $pwsh = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+        $env:HOME_SAVED = $env:HOME
+        try {
+            $env:HOME = $home2
+            & $pwsh -NoProfile -Command $seed
+            $before = @(& $pwsh -NoProfile -Command $list)
+            $command = $captured -replace "'LocalMachine'", "'CurrentUser'"
+            & $pwsh -NoProfile -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)))
+            $after = @(& $pwsh -NoProfile -Command $list)
+        }
+        finally {
+            $env:HOME = $env:HOME_SAVED
+            Remove-Item Env:HOME_SAVED
+        }
+        $before.Count | Should -Be 2
+        $after | Should -Contain "CN=TTDeployTool|$($script:Thumbprint)"
+        @($after | Where-Object { $_ -like "CN=Other|*" }).Count | Should -Be 1
+        @($after | Where-Object { $_ -like "CN=TTDeployTool|*" }).Count | Should -Be 1
+    }
+
+    It "証明書を作り直した後は、外す古い証明書を伝える" {
         Mock Get-ChildItem { @([pscustomobject] @{ Subject = "CN=TTDeployTool"; Thumbprint = "OLD0000000000000000000000000000000000000" }) } -ParameterFilter { "$Path" -like "Cert:*" }
         $output = & $script:Script 6>&1 | Out-String
         $output | Should -Match "前の署名の証明書（拇印 OLD0000000000000000000000000000000000000）を外します"
-        Should -Invoke Start-Process -Times 1 -ParameterFilter {
-            $command = $ArgumentList[-1]
-            $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseInput($command, [ref] $null, [ref] $errors) | Out-Null
-            $errors.Count -eq 0 -and $command -like "*Remove-Item; Import-Certificate*" -and
-                $command -like "*`$_.Subject -eq 'CN=TTDeployTool'*" -and $command -like "*`$_.Thumbprint -ne '$($script:Thumbprint)'*"
+    }
+
+    It "arm64 の PC では、x64 のシェル（環境変数が AMD64）から動かしても arm64 の依存するパッケージを選ぶ" {
+        $env:TT_TEST_TRUSTED = "1"
+        foreach ($f in "x64/Microsoft.WindowsAppRuntime.2.msix", "arm64/Microsoft.WindowsAppRuntime.2.msix") {
+            $path = Join-Path $script:Work "Dependencies/$f"
+            New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+            Set-Content $path "x"
         }
+        $env:PROCESSOR_ARCHITECTURE = "AMD64"
+        Mock Get-ItemProperty { [pscustomobject] @{ PROCESSOR_ARCHITECTURE = "ARM64" } }
+        & $script:Script *> $null
+        Should -Invoke Add-AppxPackage -Times 1 -ParameterFilter { $DependencyPath.Count -eq 1 -and $DependencyPath[0] -like "*arm64*" }
     }
 
     It "管理者の確認で断られれば、アプリを入れずに止まる" {

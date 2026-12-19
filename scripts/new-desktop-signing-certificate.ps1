@@ -11,7 +11,7 @@
   - ttdeploytool-desktop.cer: 公開鍵だけ（リリースにも同じものが付く）
   シークレットに貼った後は、base64.txt と password.txt を消す。同じ証明書で署名し続ける限り、利用者は版を上げても証明書を入れ直さなくてよい。
   証明書を作り直すと、利用者は新しい .cer を入れ直す必要がある。
-  作った証明書は、書き出した後に「個人」の証明書ストアから消す。
+  作った証明書は、書き出した後に「個人」の証明書ストアから秘密鍵ごと消す（秘密鍵は PFX にだけ残る）。
   Windows PowerShell 5.1 でも日本語を読めるよう、UTF-8 の BOM 付きで保存する（tests/scripts/DesktopScripts.Tests.ps1 で確かめる）。
 
 .EXAMPLE
@@ -44,7 +44,8 @@ try {
     $password | Set-Content -NoNewline -Path (Join-Path $OutputDir "ttdeploytool-desktop-signing.password.txt")
 }
 finally {
-    Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)"
+    # 証明書と一緒に秘密鍵（鍵のコンテナ）も消す（-DeleteKey が無いと、秘密鍵がパスワード無しでこの PC に残る。PR #53 のレビュー）
+    Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey
 }
 
 Write-Host "証明書を作りました: $Subject（拇印 $($cert.Thumbprint)、期限 $($cert.NotAfter.ToString('yyyy-MM-dd'))）"

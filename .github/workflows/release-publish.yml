@@ -30,6 +30,10 @@ on:
         description: "リリースノートの先頭に書く文（どの検証のものか）"
         required: true
         type: string
+      latest:
+        description: "最新の版として公開するか（Release の Latest と、イメージの :latest。古い版の保守では false）"
+        required: true
+        type: boolean
 
 permissions:
   contents: read
@@ -101,10 +105,11 @@ jobs:
         TAG: ${{ inputs.tag }}
         COMMIT: ${{ inputs.commit }}
         NOTES: ${{ inputs.notes }}
+        LATEST: ${{ inputs.latest }}
       run: |
         set -euo pipefail
         gh release create "$TAG" "out/ttdeploytool-cli-$TAG.zip" "out/ttdeploytool-mcp-$TAG.zip" "out/ttdeploytool-desktop-$TAG.zip" out/ttdeploytool-desktop.cer \
-          --repo "${{ github.repository }}" --target "$COMMIT" --title "$TAG" --notes "$NOTES" --generate-notes
+          --repo "${{ github.repository }}" --target "$COMMIT" --title "$TAG" --notes "$NOTES" --generate-notes --latest="$LATEST"
         echo "Release $TAG を作りました（コミット ${COMMIT:0:7}、成果物は実行 ${{ inputs.run_id }} のもの）。" >> "$GITHUB_STEP_SUMMARY"
 
   image:
@@ -123,7 +128,10 @@ jobs:
       env:
         RELEASE_VERSION: ${{ inputs.version }}
         DIGEST: ${{ needs.release.outputs.digest }}
+        LATEST: ${{ inputs.latest }}
       run: |
         image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ttdeploytool-mcp
-        docker buildx imagetools create -t "$image:$RELEASE_VERSION" -t "$image:latest" "$image@$DIGEST"
-        echo "イメージ $image@$DIGEST に $RELEASE_VERSION と latest を付けました。" >> "$GITHUB_STEP_SUMMARY"
+        tags=(-t "$image:$RELEASE_VERSION")
+        if [[ "$LATEST" == "true" ]]; then tags+=(-t "$image:latest"); fi
+        docker buildx imagetools create "${tags[@]}" "$image@$DIGEST"
+        echo "イメージ $image@$DIGEST に $RELEASE_VERSION$([[ "$LATEST" == "true" ]] && echo " と latest") を付けました。" >> "$GITHUB_STEP_SUMMARY"

@@ -45,12 +45,20 @@ else {
     # 証明書を作り直した（漏洩のおそれなど）後は、同じサブジェクトの古い証明書を外してから入れる（信頼を残さないため。同じ管理者の確認で行う。PR #53 のレビュー）
     $old = @(Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object { $_.Subject -eq $cert.Subject -and $_.Thumbprint -ne $cert.Thumbprint })
     foreach ($o in $old) { Write-Host "前の署名の証明書（拇印 $($o.Thumbprint)）を外します。" }
-    # パスに「'」があっても壊れないよう、単一引用符の中では「''」に重ねる（例: C:\Users\O'Brien\Downloads。PR #53 のレビュー）
-    $quoted = (Resolve-Path $Certificate).Path -replace "'", "''"
-    $subject = $cert.Subject -replace "'", "''"
-    $command = "Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object { `$_.Subject -eq '$subject' -and `$_.Thumbprint -ne '$($cert.Thumbprint)' } | Remove-Item; " +
-        "Import-Certificate -FilePath '$quoted' -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null"
-    Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $command)
+    # 管理者として動く PowerShell には、ファイルのパスでなく証明書の中身（Base64）を埋め込んだ命令を、-EncodedCommand で渡す
+    # （管理者のセッションからはネットワークドライブが見えない・-Command ではパスの連続した空白や「'」が壊れる。PR #53 のレビュー）
+    $der = [Convert]::ToBase64String($cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+    $command = @"
+`$ErrorActionPreference = 'Stop'
+`$cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 -ArgumentList (,[Convert]::FromBase64String('$der'))
+`$store = New-Object System.Security.Cryptography.X509Certificates.X509Store -ArgumentList 'TrustedPeople', 'LocalMachine'
+`$store.Open('ReadWrite')
+foreach (`$old in @(`$store.Certificates)) { if (`$old.Subject -eq `$cert.Subject -and `$old.Thumbprint -ne `$cert.Thumbprint) { `$store.Remove(`$old) } }
+`$store.Add(`$cert)
+`$store.Close()
+"@
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
+    Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", $encoded)
     if (-not (Test-Path $trusted)) { throw "署名の証明書を入れられませんでした（管理者の確認で「いいえ」を押した場合など）。もう一度実行してください。" }
     Write-Host "署名の証明書を入れました。"
 }
@@ -60,8 +68,15 @@ $old = Get-AppxPackage -Name "TTDeployTool.BlazorPrototype"
 if ($old) {
     Write-Host "評価版（TTDeployTool.BlazorPrototype）が入っています。別のアプリとして残るため、不要なら「設定」→「アプリ」から外してください（設定・ジョブの記録は引き継ぎません）。"
 }
-# この PC のアーキテクチャ（32 ビットの PowerShell でも、OS のアーキテクチャを読む）の依存するパッケージ
-$machine = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+# この PC の本来のアーキテクチャの依存するパッケージ。arm64 の PC の x64 のシェル（エミュレーション）では環境変数が AMD64 になるため、
+# システムの環境変数（レジストリ）から読む。読めなければプロセスの環境変数（32 ビットのシェルでは PROCESSOR_ARCHITEW6432）。PR #53 のレビュー
+$machine = $null
+try {
+    $machine = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment" -Name PROCESSOR_ARCHITECTURE -ErrorAction Stop).PROCESSOR_ARCHITECTURE
+}
+catch {
+}
+if (-not $machine) { $machine = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE } }
 $arch = if ($machine -eq "ARM64") { "arm64" } else { "x64" }
 $dependencyDir = Join-Path $here (Join-Path "Dependencies" $arch)
 $dependencies = @()

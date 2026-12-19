@@ -656,7 +656,7 @@ Blazor Hybrid 版を採用し、WinUI 3 版のブランチ（`feature/desktop-ap
 | 利用者の手順 | zip を展開し、`powershell -ExecutionPolicy Bypass -File .\ttdeploytool-desktop-install.ps1`。証明書が「信頼されたユーザー」（ローカル コンピューター）に無ければ、そのときだけ管理者の確認を出して入れ、`Add-AppxPackage -DependencyPath`（この PC のアーキテクチャの依存するパッケージ）で入れる（前の版があれば更新）。Windows PowerShell 5.1 でも動くよう、UTF-8 の BOM 付き・PowerShell 7 の構文なし。手順書は `docs/DESKTOP_INSTALL.md` |
 | 作り方 | `.github/scripts/build-desktop-msix.ps1`（`build-desktop-store.ps1` から改めた）: 版を X.Y.Z.0 に → マニフェストの発行元と証明書のサブジェクトが同じかを確かめる → subst の短いドライブ名で .wapproj（SideloadOnly・AppxBundle=Always・x64\|arm64）→ `check-msix.ps1`（.msixbundle の署名〔AppxSignature.p7x〕・版・発行元・対象 OS・機能・アーキテクチャ。依存するフレームワークのパッケージは記録に出す）→ 公開鍵（.cer）と配布用の zip を書き出す。`Directory.Build.props` のプロパティは `DesktopBundleBuild` に改めた |
 | CI | `blazor-prototype-windows` で、リリースと利用者の手順を通して確かめる: ① オーナーと同じく `new-desktop-signing-certificate.ps1` を Windows PowerShell 5.1 で動かして証明書を作る（4 つのファイルができ、「個人」のストアに残らない）→ ② リリースと同じく PFX と時刻印で v1.0.1 のバンドルと zip を作る（リリースに付く .cer が作った証明書と同じ）→ ③ アプリ・証明書・Windows App Runtime 2 を外す（Windows App Runtime は外せなければ記録に残す）→ ④ zip を展開し、インストールのスクリプトを Windows PowerShell 5.1 で動かして入れる（証明書を管理者として入れる・依存するパッケージも入れる・版 1.0.1.0）→ ⑤ 入れたアプリを起動して連携の確認（パッケージのアプリ・画面の描画・WebView2）。オーナーの質問「Actions などで実機確認できることは行いましたか？」で、①②③⑤を足した |
-| テスト | `tests/scripts/CheckMsix.Tests.ps1`（10 件）を .msixbundle に合わせて書き直し、`tests/scripts/DesktopScripts.Tests.ps1`（11 件: 構文・BOM・インストールのスクリプトの流れ〔証明書あり・なし・断られた・ファイルなし・依存するパッケージ〔x64・arm64・無い場合〕・更新と評価版の案内〕）を足した。スクリプトのテストは計 74 件 |
+| テスト | `tests/scripts/CheckMsix.Tests.ps1`（10 件）を .msixbundle に合わせて書き直し、`tests/scripts/DesktopScripts.Tests.ps1`（15 件〔PR #53 のレビューの後〕: 構文・BOM・インストールのスクリプトの流れ〔証明書あり・なし・断られた・ファイルなし・依存するパッケージ〔x64・arm64・無い場合・arm64 の PC の x64 のシェル〕・パスの「'」と空白・古い証明書を外す〔一時的なストアで実際に動かす〕・更新と評価版の案内〕）を足した。スクリプトのテストは計 78 件 |
 | ID と変数 | パッケージの ID は `TTDeployTool` / `CN=TTDeployTool` のまま（発行元のハッシュも同じため、CI の成果物から入れたものとデータのフォルダーが同じ）。リポジトリの変数 `TT_DESKTOP_IDENTITY_NAME`・`TT_DESKTOP_PUBLISHER`・`TT_DESKTOP_PUBLISHER_DISPLAY_NAME` は使わない。`TT_DESKTOP_CLIENT_ID` は使う（未設定なら既定のクライアント） |
 | 文書 | `docs/DESKTOP_INSTALL.md`（新規）、README のデスクトップアプリの節、`desktop-app-store.md`・`desktop-app.md` の 8 章に、Store をやめた注記 |
 
@@ -671,9 +671,9 @@ Blazor Hybrid 版を採用し、WinUI 3 版のブランチ（`feature/desktop-ap
 
 | 項目 | 内容 |
 |---|---|
-| Create Release（`tag-release.yml`） | 入力に `mode`（`verify` / `publish`）を足した。`verify`: 次の連番の検証のタグ `vX.Y.Z-verify.N` を付け（注記に実行の ID）、`release-build.yml` を呼ぶ。`publish`: 最新の検証のタグの実行が成功し、成果物（`release-cli`・`release-desktop`）が残っていれば、同じコミットに `vX.Y.Z` を付け（注記に検証のタグと実行の ID）、`release-publish.yml` を呼ぶ。今までの最新の版は、正式のタグ（`vX.Y.Z`）だけから読む |
-| `release-build.yml`（新規） | `cli`（テスト・CLI と MCP サーバーの EXE の zip）・`desktop`（本物の証明書と時刻印で署名・配布用の zip・`verify-desktop-install.ps1` でランナーに入れて起動）・`image`（`:X.Y.Z-verify.N` で push）。成果物は Actions の成果物（30 日）。版は検証のタグでなく X.Y.Z にし、ファイル名も正式版の名前にする（公開で作り直さずに載せ替えるため。デスクトップアプリのパッケージの版は X.Y.Z.0 で、検証と正式版で同じになり、作り直すと同じ版で中身の違うパッケージになって、検証の版を入れた PC で更新できない） |
-| `release-publish.yml`（新規） | 指定の実行の成果物を取り、そろっているかを確かめて Release を作る（`--verify-tag`・`--generate-notes`）。イメージは作り直さずに `docker buildx imagetools create` で `:X.Y.Z` と `:latest` を付け足す |
+| Create Release（`tag-release.yml`） | 入力に `mode`（`verify` / `publish`）と `verify_number`（公開する検証の番号。省略すると最新）を足した。`verify`: 次の連番の検証のタグ `vX.Y.Z-verify.N` を付け（注記に実行の ID）、`release-build.yml` を呼ぶ。`publish`: 公開する検証のタグの実行が成功し、その実行が同じコミットの Create Release の実行で（`head_sha`・`path`）、成果物（`release-cli`・`release-desktop`・`release-image`）が残っていれば、`release-publish.yml` を呼ぶ（正式のタグはここでは付けない）。今までの最新の版は、正式のタグ（`vX.Y.Z`）だけから読む。続けて 3 回以上起動すると、GitHub の concurrency の仕様で待っている実行が取り消されるため、1 回ずつ実行する |
+| `release-build.yml`（新規） | `cli`（テスト・CLI と MCP サーバーの EXE の zip）・`desktop`（本物の証明書と時刻印で署名・配布用の zip・`verify-desktop-install.ps1` でランナーに入れて起動）・`image`（正式の版の名前を付けずに `:X.Y.Z-verify.N` などで push し、digest を `release-image` に残す）。成果物は Actions の成果物（30 日）。版は検証のタグでなく X.Y.Z にし、ファイル名も正式版の名前にする（公開で作り直さずに載せ替えるため）。チェックアウトは `refs/tags/` で指定する |
+| `release-publish.yml`（新規） | 指定の実行の成果物（CLI・MCP・デスクトップアプリ・イメージの digest）を取り、そろっていること・デスクトップアプリの証明書が今のシークレットの証明書と同じことを確かめてから、`gh release create --target <コミット>` で Release と正式のタグ（注記の無いタグ）を同時に作る（`--generate-notes`。先頭に検証のタグと実行を書く）。イメージは作り直さずに `docker buildx imagetools create` で digest のイメージに `:X.Y.Z` と（最新の版のときだけ）`:latest` を付け足す。最新の版でなければ（古い版の保守）、Release も Latest にしない |
 | `release.yml` | タグ `vX.Y.Z` の手での push だけで動く（`-` の付くタグでは動かない）。`release-build.yml` と `release-publish.yml`（同じ実行の成果物）を続けて呼ぶ。`workflow_call` はやめた |
 | 確認のスクリプト | `.github/scripts/verify-desktop-install.ps1`（新規）: アプリを止めてアプリ・証明書・Windows App Runtime 2 を外し、zip のインストールのスクリプトで入れて、証明書・版・Windows App Runtime を確かめ、起動して連携の確認をする。CI と `release-build.yml` が同じものを使う |
 | 確かめたこと | タグの付け方のスクリプトを、仮のリポジトリと `gh` の代わりで動かした（検証の前の公開は止まる・連番が増える・検証の実行の失敗・成果物の期限切れで止まる・公開で同じコミットに正式のタグ・公開済み・古い版・形の違う版は止まる）。actionlint。ワークフローとしての動きは、次の実際のリリース（v1.0.1 の検証）で確かめる |
@@ -688,4 +688,12 @@ Blazor Hybrid 版を採用し、WinUI 3 版のブランチ（`feature/desktop-ap
   - A5: 証明書を作り直した後、利用者の PC の古い証明書を外す仕組みが無く、手順書の外し方は新しい証明書も外していた。インストールのスクリプトが、新しい証明書を入れるときに同じサブジェクトの古い証明書を同じ管理者の確認で外す。手順書の外し方は拇印を指定する
   - A6: 公開は常に最新の検証を選んでいた。Create Release に `verify_number` を足し、実機で試した検証を指定して公開できるようにした（省略すると最新。試したものと違う検証を公開した場合の入れ直しを手順書に書いた）
   - テストを流したとき、Pester の差し替えで元の引数に `$PSBoundParameters`（差し替えの中では空）を使ったため、Get-ChildItem が引数なしでカレントフォルダー（リポジトリ）を一覧し、作業ツリーのファイルをテストの一時フォルダーに移して消した（コミット前の変更以外は git から戻した）。`$PesterBoundParameters` に直し、テストの間はカレントフォルダーを一時フォルダーにし、後始末は一時フォルダーの中だけ消すようにした
+- レビュー用のサブエージェントのレビュー（CodeRabbit の再レビューが上限で行われなかったため。オーナーの依頼）で、次を直した。
+  - タグ `vX.Y.Z` の手での push で古い版を公開すると、`:latest` と Release の Latest が古い版に戻っていた。正式のタグの中で最大の版のときだけ latest にする（`release-publish.yml` の `latest`。Create Release は常に最大）
+  - インストールのスクリプトが、管理者の PowerShell に証明書のパスを `-Command` で渡していた（ネットワークドライブは管理者のセッションから見えない・連続した空白が壊れる）。証明書の中身（Base64）を埋め込んだ命令を `-EncodedCommand` で渡し、`X509Store` で古い証明書を外して入れる
+  - 証明書を作るスクリプトが、「個人」のストアから証明書だけを消し、秘密鍵を PC に残していた。`Remove-Item -DeleteKey`
+  - 公開で、検証のタグの注記の実行が、そのタグのコミットの Create Release の実行かを確かめていなかった。`head_sha` と `path` を確かめる
+  - Create Release を続けて 3 回以上起動すると、待っている実行が取り消される（GitHub の concurrency の仕様）。手順書に 1 回ずつ実行すると書いた
+  - arm64 の PC の x64 のシェル（エミュレーション）では環境変数が AMD64 になり、x64 の依存するパッケージを選んでいた。システムの環境変数（レジストリ）から本来のアーキテクチャを読む
+  - 16.30 の表が A3〜A6 の前のままだった。今のコードに合わせた
 

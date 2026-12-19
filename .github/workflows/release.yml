@@ -17,10 +17,25 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      latest: ${{ steps.version.outputs.latest }}
     steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+
+    # 古い版の保守（例: v1.1.0 の後の v1.0.2）を手で push した場合に、:latest と Release の Latest を古い版にしないよう、
+    # 正式のタグの中で最大の版のときだけ latest にする（PR #53 のレビュー）
     - name: Version from the tag
       id: version
-      run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      run: |
+        set -euo pipefail
+        version="${GITHUB_REF_NAME#v}"
+        max=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n 1)
+        latest=false
+        if [[ "$max" == "$version" ]]; then latest=true; fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "latest=$latest" >> "$GITHUB_OUTPUT"
+        echo "版 $version（正式のタグの最大: $max、latest: $latest）" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: prepare
@@ -47,5 +62,6 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
       run_id: ${{ github.run_id }}
       commit: ${{ github.sha }}
+      latest: ${{ needs.prepare.outputs.latest == 'true' }}
       notes: "タグ ${{ github.ref_name }} の push で、作って確かめてから公開しました（実行 ${{ github.run_id }}）。"
     secrets: inherit
