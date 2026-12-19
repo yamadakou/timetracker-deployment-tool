@@ -71,8 +71,10 @@ Start-Sleep -Seconds 2
 Get-Content $report
 Copy-Item $report (Join-Path $ResultsDir "integration-bundle.json")
 $result = Get-Content $report -Raw | ConvertFrom-Json
-# 確認に失敗した項目は「error: ...」の文字が入り、文字は真とみなされるため、真偽値の true かを確かめる（PR #53 のレビュー）
-if ($result.packaged -ne $true) { throw "パッケージのアプリとして動いていません: $($result.packaged)" }
-if ($result.shellRendered -ne $true) { throw "画面が描かれませんでした: $($result.shellRendered)" }
+# 確認に失敗した項目は「error: ...」の文字が入り、文字は真とみなされるため、真偽値の true かを型まで確かめる
+# （「-ne $true」だけでは、文字の "true" も通る。PR #53 のレビュー）
+function Test-True($value) { return ($value -is [bool]) -and $value }
+if (-not (Test-True $result.packaged)) { throw "パッケージのアプリとして動いていません: $($result.packaged)" }
+if (-not (Test-True $result.shellRendered)) { throw "画面が描かれませんでした: $($result.shellRendered)" }
 if ($result.webView2Runtime -notmatch '^\d') { throw "WebView2 のランタイムを読めませんでした: $($result.webView2Runtime)" }
 Write-Host "配布用の zip を入れて起動し、確かめました（$ExpectedVersion）。"
