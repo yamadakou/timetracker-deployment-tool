@@ -1,133 +1,67 @@
 name: Release
 
-# タグ vX.Y.Z を push したとき、または「Create Release」（tag-release.yml）から呼ばれたときに、CLI・MCP サーバー・デスクトップアプリをリリースする。
-# Create Release は既定のトークン（GITHUB_TOKEN）でタグを push するが、そのトークンの push ではほかのワークフローが動かない（GitHub の仕様）ため、
-# このワークフローを workflow_call で直接呼ぶ（docs/design/desktop/desktop-blazor-hybrid.md の 16.27）
+# タグ vX.Y.Z を手で push したときに、CLI・MCP サーバー・デスクトップアプリを、作って確かめてから（release-build.yml）そのまま公開する（release-publish.yml）。
+# ふつうは「Create Release」（tag-release.yml）で、先に検証のタグ vX.Y.Z-verify.N で確かめてから公開する（docs/design/desktop/desktop-blazor-hybrid.md の 16.30）。
+# 検証のタグ（vX.Y.Z-verify.N など、- の付くもの）の push では動かない
 on:
   push:
     tags:
-      - 'v[0-9]*.[0-9]*.[0-9]*'
-  workflow_call:
-    inputs:
-      tag:
-        description: "リリースするタグ（vX.Y.Z。呼ぶ側が作って push したもの）"
-        required: true
-        type: string
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - '!v*-*'
+
+permissions:
+  contents: read
 
 jobs:
-  release:
-    runs-on: windows-latest
-    permissions:
-      contents: write
-
-    # EXE とイメージの版（MCP サーバーが serverInfo で報告する）。タグ v1.2.3 → 1.2.3
-    # （VERSION という名前にしないこと。MSBuild が環境変数をプロパティとして読み、Version=v1.2.3 になって復元が失敗する）
-    env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      latest: ${{ steps.version.outputs.latest }}
     steps:
     - uses: actions/checkout@v6
       with:
-        ref: ${{ inputs.tag || github.ref }}
+        fetch-depth: 0
 
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: 10.0.x
-
-    - name: Test
-      run: dotnet test TTDeployTool.sln --configuration Release
-
-    # README 記載と同じ単一ファイル・self-contained の EXE を生成（.NET ランタイム不要）
-    - name: Publish
-      run: dotnet publish src/TTDeployTool.Controller.Cli/TTDeployTool.Controller.Cli.csproj --configuration Release -r win-x64 -p:PublishSingleFile=true -p:SelfContained=true -p:UseAppHost=true -p:DebugType=None -p:Version=$($env:RELEASE_TAG.TrimStart("v")) --output publish
-
-    # MCP サーバー（stdio）も CLI と同じ形式の単一ファイル EXE にする（MCP クライアントの設定で command に指定する）
-    - name: Publish MCP server
-      run: dotnet publish src/TTDeployTool.Controller.Mcp/TTDeployTool.Controller.Mcp.csproj --configuration Release -r win-x64 -p:PublishSingleFile=true -p:SelfContained=true -p:UseAppHost=true -p:DebugType=None -p:Version=$($env:RELEASE_TAG.TrimStart("v")) --output publish-mcp
-
-    - name: Zip artifacts
+    # 古い版の保守（例: v1.1.0 の後の v1.0.2）を手で push した場合に、:latest と Release の Latest を古い版にしないよう、
+    # 正式のタグの中で最大の版のときだけ latest にする（PR #53 のレビュー）
+    - name: Version from the tag
+      id: version
       run: |
-        Compress-Archive -Path publish\* -DestinationPath "ttdeploytool-cli-$($env:RELEASE_TAG).zip"
-        Compress-Archive -Path publish-mcp\* -DestinationPath "ttdeploytool-mcp-$($env:RELEASE_TAG).zip"
+        set -euo pipefail
+        version="${GITHUB_REF_NAME#v}"
+        max=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n 1)
+        latest=false
+        if [[ "$max" == "$version" ]]; then latest=true; fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "latest=$latest" >> "$GITHUB_OUTPUT"
+        echo "版 $version（正式のタグの最大: $max、latest: $latest）" >> "$GITHUB_STEP_SUMMARY"
 
-    - name: Create GitHub Release
-      run: gh release create $env:RELEASE_TAG "ttdeploytool-cli-$($env:RELEASE_TAG).zip" "ttdeploytool-mcp-$($env:RELEASE_TAG).zip" --title $env:RELEASE_TAG --generate-notes
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  # MCP サーバー（HTTP）のコンテナイメージを GHCR に push する（ghcr.io/<owner>/ttdeploytool-mcp:<バージョン> と latest）。
-  # 初回の push の後、GHCR のパッケージの公開設定（public にするか）は手動で行う
-  image:
-    # テスト（release ジョブ）が成功した場合だけ公開する
-    needs: release
-    runs-on: ubuntu-latest
+  build:
+    needs: prepare
     permissions:
       contents: read
       packages: write
+    uses: ./.github/workflows/release-build.yml
+    with:
+      ref: ${{ github.ref_name }}
+      version: ${{ needs.prepare.outputs.version }}
+      # 確かめる前に正式の版の名前のイメージが出回らないよう、ビルドの間は別の名前で push し、公開で版と latest を付ける（PR #53 のレビュー）
+      image_tag: ${{ needs.prepare.outputs.version }}-build.${{ github.run_id }}
+    secrets: inherit
 
-    env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        ref: ${{ inputs.tag || github.ref }}
-
-    - name: Log in to GHCR
-      run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-
-    - name: Build and push
-      run: |
-        image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ttdeploytool-mcp
-        version=${RELEASE_TAG#v}
-        docker build -t $image:$version -t $image:latest --build-arg MCP_VERSION=$version \
-          --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
-          --label org.opencontainers.image.version=$version .
-        docker push $image:$version
-        docker push $image:latest
-
-  # デスクトップアプリ（Blazor Hybrid の WPF のホスト）の Store 用のパッケージ（.msixupload。署名なし。x64・arm64）を作り、Release に載せる
-  # （docs/design/desktop/desktop-blazor-hybrid.md の 16.27、desktop-app-store.md の 4）。Store への提出は、このファイルを Partner Center にアップロードして行う
-  # （初回の提出は手作業が必要）。オーナーの判断で Blazor Hybrid 版を採用した（2026-12-17）ため、WinUI 3 版（src/TTDeployTool.Controller.Desktop）から切り替えた
-  desktop:
-    # テスト（release ジョブ）が成功し、Release ができてから載せる
-    needs: release
-    runs-on: windows-latest
+  publish:
+    needs: [prepare, build]
     permissions:
       contents: write
-
-    env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        ref: ${{ inputs.tag || github.ref }}
-
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: 10.0.x
-
-    - name: Setup MSBuild
-      uses: microsoft/setup-msbuild@v2
-
-    # 版はタグから X.Y.Z.0、ID は Partner Center でアプリ名を予約したときの値（リポジトリの変数。未設定なら TTDeployTool / CN=TTDeployTool の仮の値で、
-    # Store には出せないが、ビルドと確認はできる）。手順は docs/design/desktop/desktop-app-store.md
-    - name: Build MSIX for the Store
-      shell: pwsh
-      run: >
-        ./.github/scripts/build-desktop-store.ps1 -Tag $env:RELEASE_TAG -OutputDir AppPackages
-        -Name "${{ vars.TT_DESKTOP_IDENTITY_NAME }}" -Publisher "${{ vars.TT_DESKTOP_PUBLISHER }}"
-        -PublisherDisplayName "${{ vars.TT_DESKTOP_PUBLISHER_DISPLAY_NAME }}" -ClientId "${{ vars.TT_DESKTOP_CLIENT_ID }}"
-
-    - name: Upload to GitHub Release
-      shell: pwsh
-      run: |
-        $upload = Get-ChildItem AppPackages -Recurse -Filter *.msixupload | Select-Object -First 1
-        $name = "ttdeploytool-desktop-$($env:RELEASE_TAG).msixupload"
-        Copy-Item $upload.FullName $name
-        gh release upload $env:RELEASE_TAG $name
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      packages: write
+      actions: read
+    uses: ./.github/workflows/release-publish.yml
+    with:
+      tag: ${{ github.ref_name }}
+      version: ${{ needs.prepare.outputs.version }}
+      run_id: ${{ github.run_id }}
+      commit: ${{ github.sha }}
+      latest: ${{ needs.prepare.outputs.latest == 'true' }}
+      notes: "タグ ${{ github.ref_name }} の push で、作って確かめてから公開しました（実行 ${{ github.run_id }}）。"
+    secrets: inherit

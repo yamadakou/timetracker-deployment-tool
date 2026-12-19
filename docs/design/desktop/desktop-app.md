@@ -202,6 +202,9 @@ Windows の実機で、サインインの後にサブスクリプションを読
 | 確かめ方 | Windows での確認手順（[`desktop-app-check.md`](desktop-app-check.md)）の 2.4 |
 
 ## 8. Microsoft Store での配布
+> [!NOTE]
+> 2026-12-18 に Store への提出をやめ、GitHub Release からの配布にした（8.3 の追記、[`desktop-blazor-hybrid.md`](desktop-blazor-hybrid.md) の 16.29）。この章は記録として残す。
+
 ### 8.1 パッケージ
 | 項目 | 内容 |
 |---|---|
@@ -230,6 +233,7 @@ Store を使えない利用者（社内の PC で Store が無効など）向け
 - Azure Artifact Signing（旧 Trusted Signing）: 月 9.99 USD（Basic）から。日本の組織は公的に信頼される証明書を使える（個人は米国・カナダのみ）。本人確認に 1〜20 営業日
 - 決定: Store だけで配布し、サイドロードは必要になってから追加する
 - 追記（2026-10-26、No.65）: オーナーの依頼で、**評価者**（Store の提出の前に試してもらう少数の人）に限り、自己署名の証明書で署名した `.msix`（x64・arm64）を手動のワークフロー `desktop-preview.yml` で作って渡せるようにした（GitHub Release には載せない）。設計と手順は [`desktop-preview.md`](desktop-preview.md)
+- 追記（2026-12-18）: オーナーの判断で、**Store への提出をやめ、自己署名の証明書（固定。リポジトリのシークレット）で署名した `.msixbundle`（x64・arm64）を GitHub Release に載せて配る**ことにした（8.1・8.2 と 9.2 の Store の部分は記録として残す）。利用者は最初の 1 回だけ証明書を「信頼されたユーザー」に入れる（リリースに付けるインストールのスクリプトが入れる）。設計は [`desktop-blazor-hybrid.md`](desktop-blazor-hybrid.md) の 16.29、手順は [`../../DESKTOP_INSTALL.md`](../../DESKTOP_INSTALL.md)
 
 ## 9. CI とリリース
 ### 9.1 CI（`ci.yml`）
