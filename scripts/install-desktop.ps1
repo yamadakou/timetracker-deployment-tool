@@ -10,7 +10,8 @@
   - Dependencies\x64・Dependencies\arm64（アプリが依存するフレームワークのパッケージ。Windows App Runtime・VCLibs）
   1. 署名の証明書が「信頼されたユーザー」（ローカル コンピューター）に無ければ入れる（このときだけ管理者の確認が出る。最初の 1 回だけ）。
      同じサブジェクトの古い証明書（証明書を作り直す前のもの）があれば、同じ管理者の確認で外す
-  2. アプリを、この PC のアーキテクチャの依存するパッケージと一緒に入れる（依存するパッケージは、同じか新しい版が入っていれば入れ直さない）。
+  2. アプリを、この PC のアーキテクチャの依存するパッケージと一緒に入れる（依存するパッケージは、同じか新しい版が入っていれば渡さない。
+     入っているフレームワークを入れ直そうとすると、それを使うアプリが動いている間は 0x80073D02 で失敗するため）。
      前の版が入っていれば更新する（設定・ジョブの記録はそのまま）
   Windows PowerShell 5.1 でも日本語を読めるよう、UTF-8 の BOM 付きで保存する（tests/scripts/DesktopScripts.Tests.ps1 で確かめる）。
 
@@ -79,18 +80,58 @@ catch {
 if (-not $machine) { $machine = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE } }
 $arch = if ($machine -eq "ARM64") { "arm64" } else { "x64" }
 $dependencyDir = Join-Path $here (Join-Path "Dependencies" $arch)
-$dependencies = @()
+$files = @()
 if (Test-Path $dependencyDir) {
-    $dependencies = @(Get-ChildItem -Path $dependencyDir -File | Where-Object { $_.Extension -in ".appx", ".msix" } | ForEach-Object { $_.FullName })
+    $files = @(Get-ChildItem -Path $dependencyDir -File | Where-Object { $_.Extension -in ".appx", ".msix" } | ForEach-Object { $_.FullName })
 }
+
+# 依存するパッケージ（.appx・.msix は zip の形式）の AppxManifest.xml の ID（名前・版・アーキテクチャ）。読めなければ $null
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Get-PackageIdentity([string] $Path) {
+    try {
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($Path)
+        try {
+            $entry = $zip.GetEntry("AppxManifest.xml")
+            if (-not $entry) { return $null }
+            $reader = New-Object System.IO.StreamReader -ArgumentList $entry.Open()
+            try { [xml] $xml = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        }
+        finally { $zip.Dispose() }
+        $id = $xml.Package.Identity
+        return [pscustomobject] @{ Name = $id.Name; Version = [version] $id.Version; Architecture = $id.ProcessorArchitecture }
+    }
+    catch {
+        return $null
+    }
+}
+
+# 同じか新しい版が入っている依存するパッケージは渡さない。入っているフレームワークを入れ直そうとすると、それを使うアプリ
+# （iCloud・ウィジェットなど）が動いている間は 0x80073D02（使用中）で失敗した（オーナーの実機、v1.0.1-verify.1、2026-12-19）
+$dependencies = @()
+foreach ($file in $files) {
+    $id = Get-PackageIdentity $file
+    $installed = $null
+    if ($id) {
+        $installed = @(Get-AppxPackage -Name $id.Name | Where-Object { "$($_.Architecture)" -eq $id.Architecture -and [version] "$($_.Version)" -ge $id.Version }) | Select-Object -First 1
+    }
+    if ($installed) {
+        Write-Host "依存するパッケージ $($id.Name) $($id.Version)（$($id.Architecture)）は、$($installed.Version) が入っているため入れません。"
+    }
+    else {
+        $dependencies += $file
+    }
+}
+
 $before = Get-AppxPackage -Name "TTDeployTool"
 Write-Host "アプリを入れます: $Package"
 if ($dependencies.Count -gt 0) {
-    Write-Host "依存するパッケージ（$arch）: $(($dependencies | ForEach-Object { Split-Path -Leaf $_ }) -join ', ')"
+    Write-Host "一緒に入れる依存するパッケージ（$arch）: $(($dependencies | ForEach-Object { Split-Path -Leaf $_ }) -join ', ')"
     Add-AppxPackage -Path $Package -DependencyPath $dependencies
 }
 else {
-    Write-Host "依存するパッケージ（Dependencies\$arch）がありません。この PC に入っていなければ、入れるのに失敗します（リリースの zip を展開したフォルダーで実行してください）。"
+    if ($files.Count -eq 0) {
+        Write-Host "依存するパッケージ（Dependencies\$arch）がありません。この PC に入っていなければ、入れるのに失敗します（リリースの zip を展開したフォルダーで実行してください）。"
+    }
     Add-AppxPackage -Path $Package
 }
 $after = Get-AppxPackage -Name "TTDeployTool"

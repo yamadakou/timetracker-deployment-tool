@@ -98,18 +98,10 @@ Describe "check-msix.ps1" {
         $output | Should -Match "依存: Microsoft.VCLibs.140.00"
     }
 
-    It "言語のリソースのパッケージは版と発行元だけ確かめる" {
+    It "言語のリソースのパッケージがあれば失敗する（日本語の Windows で入れられなかった）" {
         $manifests = Both; $manifests["language-ja"] = New-ResourceManifest
         $dir = New-Bundle $manifests
-        { & $script:Check -PackageDir $dir -ExpectedVersion "1.2.3.0" *> $null } | Should -Not -Throw
-        Remove-Item -Recurse -Force (Join-Path $script:Work "*")
-        $manifests = Both; $manifests["language-ja"] = New-ResourceManifest -Version "1.2.3.4"
-        $dir = New-Bundle $manifests
-        { & $script:Check -PackageDir $dir -ExpectedVersion "1.2.3.0" } | Should -Throw "*版が 1.2.3.4 です（期待: 1.2.3.0）*"
-        Remove-Item -Recurse -Force (Join-Path $script:Work "*")
-        $manifests = Both; $manifests["language-ja"] = New-ResourceManifest -Publisher "CN=Other"
-        $dir = New-Bundle $manifests
-        { & $script:Check -PackageDir $dir -ExpectedVersion "1.2.3.0" } | Should -Throw "*発行元が CN=Other です*"
+        { & $script:Check -PackageDir $dir -ExpectedVersion "1.2.3.0" } | Should -Throw "*リソースのパッケージ（split.language-ja）があります*"
     }
 
     It ".msixbundle が 1 つでなければ失敗する" {
