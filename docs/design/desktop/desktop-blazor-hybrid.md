@@ -702,7 +702,7 @@ Blazor Hybrid 版を採用し、WinUI 3 版のブランチ（`feature/desktop-ap
 - 依存するパッケージを渡さずに入れても、0x80073CF6（`language-ja` の resources.pri の結合で 0x80070490）で入れられなかった（オーナーの実機、日本語の Windows）。バンドルで言語のリソースが別のパッケージ（`language-ja`）に分けられ、日本語の Windows でだけそれが使われて結合に失敗していた（英語のランナーでは使われず、CI では通っていた）。.wapproj に `AppxBundleAutoResourcePackageQualifiers=DXFeatureLevel` を足して言語で分けないようにし、`check-msix.ps1` はリソースのパッケージがあれば失敗にした
 
 ### 16.31 アイコンを新しくする（オーナーの依頼、2026-12-23。オーナーの判断: 案 D）
-「モダンでおしゃれなものに」との依頼で、案を作って見比べた（`docs/design/desktop/icon/proposals/`。大きさ別の一覧 `preview*.png` と、タイトルバー・タスクバー・トレイ・通知・スタートメニュー・左のメニュー・スプラッシュに置いた見本 `mock_*.png`）。オーナーの判断: 「TT」を残す、雲を残す（無いとクラウド感が無くなる）、シンプルでおしゃれな方向。案 D（青 `#2B88F0` から紫 `#4F46E5` のグラデーションの角丸の四角に、白い雲とオレンジ `#FF6B00`〜`#FFB547` の「TT」）にした。
+「モダンでおしゃれなものに」との依頼で、案を作り、大きさ別の一覧と、タイトルバー・タスクバー・トレイ・通知・スタートメニュー・左のメニュー・スプラッシュに置いた見本で見比べた（検討の画像はリポジトリに残さない）。オーナーの判断: 「TT」を残す、雲を残す（無いとクラウド感が無くなる）、シンプルでおしゃれな方向。案 D（青 `#2B88F0` から紫 `#4F46E5` のグラデーションの角丸の四角に、白い雲とオレンジ `#FF6B00`〜`#FFB547` の「TT」）にした。
 
 - 元の SVG は `docs/design/desktop/icon/TTDeployTool_icon.svg` の 1 つだけにした（小さいサイズでも形がつぶれないため、小さい版 `TTDeployTool_icon_small.svg` は消した）
 - `docs/design/desktop/icon/render.js` で、SVG から MSIX の画像（`Blazor.Package/Images/*.png`）・exe と通知領域の `.ico`（`Blazor.Wpf/Assets/TTDeployTool.ico` と `docs/design/desktop/icon/TTDeployTool.ico`。前と同じ、PNG を詰めた 16・24・32・48・64・128・256 ピクセル）・左のメニューの印（`Blazor/wwwroot/icon.svg`）をまとめて作る（リポジトリのルートで `node docs/design/desktop/icon/render.js`）
