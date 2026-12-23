@@ -488,7 +488,7 @@ WinUI 3 版の UI テストとの対応（名前は同じ。中身の違い）:
 | 使う所 | ファイル |
 |---|---|
 | exe のアイコン・ウィンドウの題の左とタスク バー・通知領域のアイコン | `Blazor.Wpf/Assets/TTDeployTool.ico`（出力では `TrayIcon.ico`） |
-| MSIX の画像（Square44x44Logo・StoreLogo は小さい版、Square150x150Logo・Wide310x150Logo・SplashScreen は元の版。横長の画像は真ん中に置き、まわりは透明） | `Blazor.Package/Images/*.png`（`docs/design/desktop/icon/render.js` で SVG から作る。WPF のプロジェクトに置くと、MSIX を作るときにアプリの出力からも探して止まった） |
+| MSIX の画像（Square44x44Logo・StoreLogo は小さい版、Square150x150Logo・Wide310x150Logo・SplashScreen は元の版。横長の画像は真ん中に置き、まわりは透明。16.31 で 1 つの SVG から作るようにした） | `Blazor.Package/Images/*.png`（`docs/design/desktop/icon/render.js` で SVG から作る。WPF のプロジェクトに置くと、MSIX を作るときにアプリの出力からも探して止まった） |
 | 左のメニューの上の印 | `Blazor/wwwroot/icon.svg`（小さい版） |
 
 - 前は WinUI 3 版のフォルダー（`src/TTDeployTool.Controller.Desktop/Assets`）の画像を借りていた。WinUI 3 版のファイルは、このブランチでは変えないため、Blazor 版のフォルダーに分けた
@@ -700,3 +700,11 @@ Blazor Hybrid 版を採用し、WinUI 3 版のブランチ（`feature/desktop-ap
 
 - 最初の検証（`v1.0.1-verify.1`、run 50518859329）は成功した（本物の証明書で署名・ランナーで 1.0.1.1 を入れて起動）。オーナーの実機で zip のインストールのスクリプトを動かすと、証明書（前の CI の評価版の一時的な証明書 16 件を外して）は入ったが、`Add-AppxPackage -DependencyPath` が 0x80073D02（使用中）で失敗した。同梱の依存するパッケージ（VCLibs・Windows App Runtime）を、PC に入っているかに関係なく渡していたため、入っているフレームワークを入れ直そうとし、それを使うアプリ（iCloud・ウィジェットなど）が動いていて止まった（ランナーでは使うアプリが動いていない）。依存するパッケージの AppxManifest.xml の ID を読み、同じアーキテクチャで同じか新しい版が入っているものは渡さないようにした（テスト 2 件。計 81 件）。公開は検証の成果物を載せるため、この直しを含む検証（`v1.0.1-verify.2`、パッケージの版 1.0.1.2）をやり直してから公開する
 - 依存するパッケージを渡さずに入れても、0x80073CF6（`language-ja` の resources.pri の結合で 0x80070490）で入れられなかった（オーナーの実機、日本語の Windows）。バンドルで言語のリソースが別のパッケージ（`language-ja`）に分けられ、日本語の Windows でだけそれが使われて結合に失敗していた（英語のランナーでは使われず、CI では通っていた）。.wapproj に `AppxBundleAutoResourcePackageQualifiers=DXFeatureLevel` を足して言語で分けないようにし、`check-msix.ps1` はリソースのパッケージがあれば失敗にした
+
+### 16.31 アイコンを新しくする（オーナーの依頼、2026-12-23。オーナーの判断: 案 D）
+「モダンでおしゃれなものに」との依頼で、案を作り、大きさ別の一覧と、タイトルバー・タスクバー・トレイ・通知・スタートメニュー・左のメニュー・スプラッシュに置いた見本で見比べた（検討の画像はリポジトリに残さない）。オーナーの判断: 「TT」を残す、雲を残す（無いとクラウド感が無くなる）、シンプルでおしゃれな方向。案 D（青 `#2B88F0` から紫 `#4F46E5` のグラデーションの角丸の四角に、白い雲とオレンジ `#FF6B00`〜`#FFB547` の「TT」）にした。
+
+- 元の SVG は `docs/design/desktop/icon/TTDeployTool_icon.svg` の 1 つだけにした（小さいサイズでも形がつぶれないため、小さい版 `TTDeployTool_icon_small.svg` は消した）
+- `docs/design/desktop/icon/render.js` で、SVG から MSIX の画像（`Blazor.Package/Images/*.png`）・exe と通知領域の `.ico`（`Blazor.Wpf/Assets/TTDeployTool.ico` と `docs/design/desktop/icon/TTDeployTool.ico`。前と同じ、PNG を詰めた 16・24・32・48・64・128・256 ピクセル）・左のメニューの印（`Blazor/wwwroot/icon.svg`）をまとめて作る（リポジトリのルートで `node docs/design/desktop/icon/render.js`）
+- ファイルの名前・置き場所は変えていないため、プロジェクト・MSIX の設定は変えていない
+
