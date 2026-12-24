@@ -2,7 +2,7 @@
 
 - 対象ブランチ: `feature/desktop-app`
 - 関連: [`desktop-wizard.md`](desktop-wizard.md) の 7（表。Q6・Q9 で WinUI 3 の ListView で作ると決めた）・[`desktop-jobs.md`](desktop-jobs.md) の 6.8（ジョブの一覧の日時の列）
-- 状況: 論点 Q1〜Q7 はオーナーの回答で決定した（2026-10-28・29。8 章）。置き換えの作りは 10 章で、実装した（2026-10-29）。実機の確認は `desktop-app-check.md` の 4.4（見た目と日本語の入力。操作は 3 章の自動のテスト）。REVIEW_ISSUES No.78
+- 状況: 論点 Q1〜Q7 はオーナーの回答で決定した（2026-10-28・29。8 章）。置き換えの作りは 10 章で、実装した（2026-10-29）。実機の確認は `desktop-app-check.md` の 4.4（見た目と日本語の入力。操作は 3 章の自動のテスト）としていたが、WinUI 3 版を消した（2026-12-17）ため行わない。表は Blazor Hybrid 版で作り直した（[`desktop-blazor-hybrid.md`](desktop-blazor-hybrid.md)）。REVIEW_ISSUES No.78
 - 一次情報の確認日: 2026-10-28（出典は 7）
 
 オーナーの実機の確認（2026-10-28、評価版 0.1.39）で挙がった 4 つの点について、仕様の案と、使う人から見たメリット・デメリットを並べる。採用するかは、オーナーの判断を待つ。
