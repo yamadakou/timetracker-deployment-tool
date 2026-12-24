@@ -280,6 +280,7 @@ Store を使えない利用者（社内の PC で Store が無効など）向け
 - 5c の準備（続き）: リリースで、リポジトリの変数からパッケージの ID とクライアント ID を設定するようにした（`set-msix-identity.ps1`。Pester 4 件、コマンドの網羅率 100%）。Store への提出の手順（[`desktop-app-store.md`](desktop-app-store.md)。アプリ登録・アカウント・アプリ名の予約・変数・初回の提出・更新）と、Windows での確認の手順（[`desktop-app-check.md`](desktop-app-check.md)）を書き、README に「デスクトップアプリ（開発中）」の節を加えた
 - Windows の実機での確認（オーナー）: Visual Studio 2026 でビルド・起動できるよう、`.slnx` のプラットフォームの対応付けと MSIX の起動プロファイルを直した（REVIEW_ISSUES No.49）。起動後、サインインの後にサブスクリプションを読めないなど不安定なことがあったため、原因を調べる診断用のログ（7.2）を加えた
 - 未確認: Windows の実機での動作（サインイン、テナントごとのサブスクリプションの一覧、計画 → デプロイ → 状態の確認 → 削除、Dry-run の保存、閉じる前の確認、Store の更新の確認）と 11 の確認事項。Store への提出（Partner Center のアカウント、アプリ名の予約、マニフェストの Identity の置き換え、正式なアイコン、アプリ登録のクライアント ID）
+- その後（2026-12-24）: 実機での動作はオーナーが確かめ（2026-10-28）、Blazor Hybrid 版に替えて v1.0.1 として公開した（[`desktop-blazor-hybrid.md`](desktop-blazor-hybrid.md) の 16.27〜16.30）。Store への提出はやめたため、11 の 5・6 は確かめない。11 の 2〜4 は、実機で確かめた記録が無い（REVIEW_ISSUES No.49）
 
 - 5a は Windows が無くても進められる（この開発環境でも実装とテストができる）。5b の画面とサインインは Windows の実機での確認が要る
 - 各フェーズの結果は `docs/REVIEW_ISSUES.md` に新しい番号で記録する
