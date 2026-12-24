@@ -2,7 +2,7 @@
 
 - 対象ブランチ: `feature/desktop-blazor-hybrid`（`feature/desktop-app` の 6123da3 から）。既存の WinUI 3 のアプリ（`src/TTDeployTool.Controller.Desktop`）とそのテスト・CI は変えず、試作は別のプロジェクトとして足す
 - 関連: [`desktop-tables.md`](desktop-tables.md)（表の仕様と、WinUI.TableView の不具合・回避策。9・10 章）・[`desktop-ui-tests.md`](desktop-ui-tests.md)（UI テスト。6.2・6.3）・[`desktop-app.md`](desktop-app.md)（サインイン・通知・MSIX）・[`desktop-app-store.md`](desktop-app-store.md)
-- 状況: 論点 Q1〜Q5・Q7 はオーナーの回答で推奨どおりに決定（12 章）。試作を実装し（13 章）、CI（14 章）と、移行で機能が落ちないかを CI とオーナーの実機（15 章。通知を含めすべて OK、2026-10-31）で確かめた。比較と推奨は 10 章（移るか〔Q6〕はオーナーの判断を待つ）
+- 状況: 論点 Q1〜Q5・Q7 はオーナーの回答で推奨どおりに決定（12 章）。試作を実装し（13 章）、CI（14 章）と、移行で機能が落ちないかを CI とオーナーの実機（15 章。通知を含めすべて OK、2026-10-31）で確かめた。比較と推奨は 10 章。移るか〔Q6〕は、オーナーの判断で Blazor Hybrid 版を採用した（2026-12-17。16.27・16.28）。v1.0.1 として公開済み（16.30）
 - 一次情報の確認日: 2026-10-30（出典は 11 章）
 - 記録: `docs/REVIEW_ISSUES.md` の No.79
 
@@ -169,7 +169,7 @@ WinUI 3 のまま続ける場合は、Microsoft の TableView の安定版が出
 | Q3 | Core の ViewModel との結び方（5 章） | **A: 薄い基底のコンポーネント**（推奨どおり） |
 | Q4 | テストの方法（6 章） | **A: bUnit・Playwright〔テスト用のホスト〕・WebView2 への CDP の接続**（推奨どおり） |
 | Q5 | 試作のプロジェクトの構成と CI（7 章） | **7 章の案**（推奨どおり） |
-| Q6 | WinUI 3 のまま続けるか、Blazor Hybrid に移るか（10 章） | 未定（推奨: Blazor Hybrid〔WPF のホスト〕に移る。10.1） |
+| Q6 | WinUI 3 のまま続けるか、Blazor Hybrid に移るか（10 章） | Blazor Hybrid〔WPF のホスト〕に移る（推奨どおり。10.1。オーナーの判断、2026-12-17。16.27・16.28） |
 | Q7 | 試作に本物の Azure でのシステムテストを作るか | **A: 今は作らない**（推奨どおり。2026-10-30）。試作の判断（表の安定性・UX・テストのしやすさ）は Azure を使わずに確かめられたため。移ると決めたら、本番の画面を作るときに `AzureUiTests`（計画・実行・状態の確認・削除。`desktop-ui-tests.md` の 6.1 の P1〜P4）を、WebView2 に CDP でつなぐ Playwright のテストに置き換え、`desktop-system-test.yml` で動かす（10.1 の移る前に確かめることの次に行う） |
 
 ## 13. 試作の作り（2026-10-30）
@@ -329,7 +329,7 @@ WinUI 3 版の UI テストとの対応（名前は同じ。中身の違い）:
   - 注意: 削除の画面の予定の時刻は Core に 1 つだけあり、別のデプロイの削除を開いても前の値が残る（今までの動き）。そのため、上のテストは、別のデプロイを予定に追加する前に時刻を入れ直す（WinUI 3 版の同じテストはこのために CI で失敗しており〔run 41213571067〕、WinUI 3 版のセッションに伝えた）
 
 ### 16.5 残り
-- Q6（移るか）はオーナーの判断待ち。移ると決めたら、リリース（`release.yml`）・評価版（Desktop Preview）を WPF のホストの MSIX に替え、パッケージの名前（今は `TTDeployTool.BlazorPrototype`）とアプリのデータのフォルダーを本番のものにし、`AzureUiTests` を WebView2 への CDP のテストに置き換える
+- Q6（移るか）は、この時点ではオーナーの判断待ち（その後、2026-12-17 に採用が決まり、16.27・16.28 で対応した）。移ると決めたら、リリース（`release.yml`）・評価版（Desktop Preview）を WPF のホストの MSIX に替え、パッケージの名前（今は `TTDeployTool.BlazorPrototype`）とアプリのデータのフォルダーを本番のものにし、`AzureUiTests` を WebView2 への CDP のテストに置き換える
 - 実機での確認（WAM のサインインの窓が前に出ること・見た目）は、移ると決めた後の評価版で行う
 
 ### 16.6 実機での確認（オーナーの PC。手順は `desktop-blazor-hybrid-check.md`、MSIX は run 41305776294）
